@@ -97,7 +97,7 @@ Any expansions or DLCs you own can be imported inside your main PC folder, from 
   - Examples of supported mod types: total conversions & mastery packs (**Reign of Terror**, **Dawn of Masteries**, **Grimarillion**), balance/drop mods (**Smash N Grab**), text/UI color overrides (**Rainbow Filter** via `settings/text_*/`), custom campaigns, and community translations.
 - **Built-in `.zip` Installer (`Mods & Rainbow Filter`):**
   - Open Grim Dawn does **not** bundle copyrighted Grim Dawn localization files or third-party mods inside the APK. Instead, download the community **Rainbow Filter `.zip`** (matching your game version/language) or any compatible custom mod `.zip` and import it directly from **Mods & Rainbow Filter** on the launcher home screen with one tap.
-  - **Rainbow Filter (`Install Rainbow ZIP`):** Auto-detects `settings/text_*/` or flat `tags_*.txt` archives, extracts safely with zip-slip checks, and adds **Enable / Disable / Remove** toggles without re-importing. Works across languages and palettes.
+  - **Rainbow Filter (`Install Rainbow (.zip/.txt)`):** Tap **`Open grimraynbow.com (Filter Builder)`** to build a custom filter in your browser, then import the resulting `.txt` file(s) (single or multi-select directly into `settings/text_en/`) or a traditional `.zip` archive with safe zip-slip checks and **Enable / Disable / Remove** toggles. Works across languages and palettes.
   - **Custom Mods (`Install Mod (.zip)`):** Auto-detects `mods/<ModName>/` or `<ModName>/{database,resources}/` archives, lists installed mods with size and status, and provides **Enable / Disable / Remove** toggles while protecting official DLC folders (`survivalmode`, `gdx1`–`gdx3`).
 - **Mods & External Tools That Will NOT Work on Android:**
   - Any Windows `.exe` launcher, `.dll` injector, x86/x64 runtime memory patcher, or DirectX overlay hook — Open Grim Dawn runs as a statically translated native ARM64 Android app, not a Windows x86/x64 process.
@@ -141,8 +141,8 @@ The drawer displays the live **`FPS | Driver`** subtitle at top-left, 5 vertical
 | Section | What's Inside |
 |---|---|
 | **Display & Graphics** | **Quick Profiles** (`Low (30 FPS / Mali)`, `Battery (40 FPS)`, `Balanced (60 FPS)`, `Max (120 Hz)`), **UI Font** selector, **Render Resolution** (`Native`, `83%`, `67%`, auto-paired with **Upscaler**), **Upscaler**, **OLED Grading** (7 presets), **Colorblind Filter** (`Protanopia`/`Deuteranopia`/`Tritanopia`), **Anisotropic Filtering** (`8x`/`16x Forced`), **RCAS Sharpening**, **Pre-UI Subpixel Edge AA**, **Emissive Bloom**, and **2x Shadow Map Resolution (Next Launch)** |
-| **Performance & Driver** | **FPS Cap**, **Present Mode** (`FIFO` / `Mailbox`), **Performance Overlay**, **Hide Top-Corner Menu Pill**, **Force Software BC1-BC5 Decode (Mali Test)** & **Half-Res Software BC Textures (4x Less RAM)**, active Vulkan driver info (**System Default** vs custom **AdrenoTools / Turnip**), **Download Latest Turnip**, **Import `.zip` (Setup)**, **Apply & Restart Game**, **Refresh Driver List**, and **Safe Vulkan Mode (No Pipeline Cache)** |
-| **Controls & Camera** | **Camera & Dash Smoothing** (`Off`, `Standard`, `Extra Smooth`), **Virtual Mouse Mode (`R3`)** toggle, **Controller Rumble / Haptics** (`Off`, `Hits Only`, `Combat & Actions`, `Low`/`Medium`/`High` strength, `Test Rumble`), and **Controller Shortcuts** reference |
+| **Performance & Driver** | **FPS Cap**, **Present Mode** (`FIFO` / `Mailbox`), **Performance Overlay**, **Game Speed** (`1.0×`–`2.0×`, auto-locked to `1.0×` in LAN multiplayer), **DPS Meter** (`Off` / `Combat Only` / `Always Visible` + `Reset DPS Peak`), **Hide Top-Corner Menu Pill**, **Force Software BC1-BC5 Decode (Mali Test)** & **Half-Res Software BC Textures (4x Less RAM)**, active Vulkan driver info (**System Default** vs custom **AdrenoTools / Turnip**), **Download Latest Turnip**, **Import `.zip` (Setup)**, **Apply & Restart Game**, **Refresh Driver List**, and **Safe Vulkan Mode (No Pipeline Cache)** |
+| **Controls & Camera** | **Camera & Dash Smoothing** (`Off`, `Standard`, `Extra Smooth`), **Virtual Mouse Mode (`R3`)** toggle, **Controller Rumble / Haptics** (`Off`, `Hits Only`, `Combat & Actions`, `Low`/`Medium`/`High` strength, `Test Rumble`), **Auto-Cast Skill Slot** (opt-in repeat-cast button & `3–30 s` interval for upkeep buffs, paused in menus/Virtual Mouse), and **Controller Shortcuts** reference |
 | **Audio** | **Sound Profile** presets (`Original`, `Handheld`, `Headphones`, `Night`), plus real-time sliders for **Dialogue Boost** (`1.0×` – `3.0×`), **Ambient Ducking Floor** (`15%` – `100%`), and **3D Distance Rolloff** (`0.5×` – `2.5×`) |
 | **System & DLC** | Live **GPU / Frame Rate / Draws-per-Frame / Texture Mode / Swapchain** telemetry, installed status for Base Game, Crucible, and expansions (`gdx1–gdx3`), plus shortcuts to **Launcher & Setup**, **Crash / Diagnostic Report**, and **Save `scaling.ini`** |
 
@@ -150,7 +150,7 @@ The drawer displays the live **`FPS | Driver`** subtitle at top-left, 5 vertical
 *Left-docked two-column in-game drawer (`L3 + R3`) on **Display & Graphics** with live `FPS | Driver` subtitle, pinned `Resume Game` / `Launcher & Setup` actions, and tap-outside-to-close footer hints.*
 
 ![In-Game Left-Docked Drawer — Performance & Driver](docs/screenshots/imgui_drawer_perf.png)
-***Performance & Driver** section showing the gold gamepad focus ring during D-Pad/Left Stick navigation, frame pacing, Mali texture compatibility toggles, and Vulkan driver controls.*
+***Performance & Driver** section showing **Game Speed**, **DPS Meter**, frame pacing, Mali texture compatibility toggles, and Vulkan driver controls.*
 
 ---
 
@@ -183,6 +183,7 @@ Because Grim Dawn's legacy Direct3D 11 engine is often **CPU / draw-call bound**
 
 Beyond getting Grim Dawn running cleanly on ARM64 Vulkan, Open Grim Dawn includes several quality-of-life improvements tailored specifically for handhelds and phones:
 
+- **Opt-In ARPG QoL Tools (All Default Off):** Includes a **Game Speed Multiplier** (`1.0×`–`2.0×`, auto-locked to `1.0×` during LAN multiplayer), a rolling 5-second **Live DPS Meter** pill (`DPS | Peak` with **Reset DPS Peak**), and an **Auto-Cast Skill Slot** (`3–30 s` interval for upkeep buffs, paused automatically in menus and Virtual Mouse mode).
 - **Combat & Action Controller Rumble / Haptics:** Game-event symbol hooks drive dual-motor Android `VibratorManager` / controller haptics exclusively on combat hits to/from your character, crits, evades, and heavy skill shakes — never triggered by ambient audio or music.
 - **Custom Vulkan Driver Manager & Shader Precompilation:** Built-in **Performance & Driver** section supports **System Default** or **AdrenoTools / Turnip** `.zip` drivers with one-tap download, import, and startup pipeline precompilation.
 - **Title-Screen Launcher, 1-Screen Installer & Update Pill:** Elden Native–inspired launcher with bespoke artwork, a glowing pulsing **`● Update Available`** notifier in the top bar, a 1-screen auto-detecting installer, and isolated GOG and Steam `v1.3.1.2` folders for binaries, saves, and shader caches.
