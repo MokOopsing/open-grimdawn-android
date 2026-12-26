@@ -42,7 +42,7 @@ static VkFormat g_d24s8 = VK_FORMAT_D24_UNORM_S8_UINT;
 static VkFormat g_d16 = VK_FORMAT_D16_UNORM;
 static int g_has_bc = 1, g_has_aniso = 1, g_has_depth_clamp = 1, g_has_depth_bias_clamp = 1;
 static int g_has_indep_blend = 1, g_has_dual_src_blend = 1, g_has_fill_non_solid = 1, g_has_clip_dist = 1;
-static int g_has_fmt_list = 1, g_is_mali = 0, g_is_powervr = 0, g_is_non_adreno = 0;
+static int g_has_fmt_list = 1, g_is_mali = 0, g_is_powervr = 0, g_is_xclipse = 0, g_is_non_adreno = 0, g_conservative_gpu = 0;
 static PFN_vkMapMemory2KHR g_map_placed;
 static int g_dynamic_map_mode;
 static uint64_t g_dynamic_reserved;

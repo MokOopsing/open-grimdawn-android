@@ -1264,6 +1264,20 @@ __attribute__((visibility("hidden"))) void ogd_scaling_init_defaults_for_gpu(con
     int total_ram_mb = read_total_ram_mb();
     int is_high = (!is_mali && has_bc && adreno_model >= 730);
     int sw_bc_half = (!has_bc && total_ram_mb > 0 && total_ram_mb <= 6500) ? 1 : 0;
+    int is_pvr_or_xclipse = 0;
+    if (gpu_name) {
+        char low_gpu[128];
+        size_t gi = 0;
+        for (; gpu_name[gi] && gi < sizeof(low_gpu) - 1; ++gi) {
+            low_gpu[gi] = (char)tolower((unsigned char)gpu_name[gi]);
+        }
+        low_gpu[gi] = '\0';
+        if (strstr(low_gpu, "powervr") || strstr(low_gpu, "imagination") ||
+            strstr(low_gpu, "rogue") || strstr(low_gpu, "bxm") ||
+            strstr(low_gpu, "bxs") || strstr(low_gpu, "xclipse")) {
+            is_pvr_or_xclipse = 1;
+        }
+    }
 
     snprintf(tmp, sizeof(tmp), "%s.tmp", path);
     FILE *f = fopen(tmp, "w");
@@ -1294,14 +1308,18 @@ __attribute__((visibility("hidden"))) void ogd_scaling_init_defaults_for_gpu(con
         fprintf(f, "present_mode = fifo\n");
         fprintf(f, "force_sw_bc = 0\n");
         fprintf(f, "sw_bc_half_res = %d\n", sw_bc_half);
+        if (is_pvr_or_xclipse && !strstr(preserved, "safe_vulkan")) {
+            fprintf(f, "safe_vulkan = 1\n");
+            atomic_store_explicit(&g_safe_vulkan, 1, memory_order_release);
+        }
         if (preserved_len > 0) {
             fwrite(preserved, 1, preserved_len, f);
         }
         fclose(f);
         rename(tmp, path);
     }
-    rt_log("OGD_AUTOPRESET: gpu=%s mali=%d bc=%d ram=%dMB tier=%s sw_bc_half=%d",
-           gpu_name ? gpu_name : "unknown", is_mali, has_bc, total_ram_mb,
+    rt_log("OGD_AUTOPRESET: gpu=%s mali=%d pvr_xclipse=%d bc=%d ram=%dMB tier=%s sw_bc_half=%d",
+           gpu_name ? gpu_name : "unknown", is_mali, is_pvr_or_xclipse, has_bc, total_ram_mb,
            is_high ? "high" : "medium", sw_bc_half);
     ogd_scaling_mark_dirty();
 }

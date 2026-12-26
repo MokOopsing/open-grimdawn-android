@@ -178,6 +178,7 @@ static int init_vulkan(void) {
     pvkGetPhysicalDeviceProperties(g_phys, &prop);
     g_is_mali = (prop.vendorID == 0x13B5u);
     g_is_powervr = (prop.vendorID == 0x1010u);
+    g_is_xclipse = (prop.vendorID == 0x144Du);
     g_is_non_adreno = (prop.vendorID != 0x5143u);
     uint32_t effective_api = (req_api < prop.apiVersion) ? req_api : prop.apiVersion;
     logf_("GPU %s vendor=0x%x mali=%d pvr=%d non_adreno=%d api %u.%u eff %u.%u",
@@ -233,7 +234,9 @@ static int init_vulkan(void) {
         extern void ogd_scaling_init_defaults_for_gpu(const char *gpu_name, int is_mali, int has_bc);
         extern int ogd_force_sw_bc(void);
         int raw_bc = (avail_f2.features.textureCompressionBC != VK_FALSE);
-        ogd_scaling_init_defaults_for_gpu(prop.deviceName, g_is_mali || g_is_powervr, raw_bc);
+        ogd_scaling_init_defaults_for_gpu(prop.deviceName, g_is_mali || g_is_powervr || g_is_xclipse, raw_bc);
+        safe_vk = ogd_safe_vulkan();
+        g_conservative_gpu = g_is_mali || ((g_is_powervr || g_is_xclipse) && safe_vk);
         g_has_bc = raw_bc && !ogd_force_sw_bc();
     }
     g_has_aniso = avail_f2.features.samplerAnisotropy != VK_FALSE;
