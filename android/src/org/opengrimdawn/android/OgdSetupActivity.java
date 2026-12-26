@@ -1176,6 +1176,23 @@ public final class OgdSetupActivity extends Activity {
             rbRow.addView(rbRemoveBtn, rbrlp);
         }
 
+        Button rbSiteBtn = new Button(this);
+        rbSiteBtn.setText("Open grimraynbow.com (Filter Builder)");
+        OgdDialogs.styleChoiceButton(rbSiteBtn, false);
+        rbSiteBtn.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.grimraynbow.com")));
+            } catch (Exception ex) {
+                if (manageStatusView != null) {
+                    manageStatusView.setText("No browser app found to open https://www.grimraynbow.com");
+                }
+            }
+        });
+        LinearLayout.LayoutParams rbSiteLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rbSiteLp.topMargin = OgdDialogs.dp(this, 6);
+        stepContainer.addView(rbSiteBtn, rbSiteLp);
+
         stepContainer.addView(OgdDialogs.sectionLabel(this, "Custom Mods", 12));
         LinearLayout modHeaderRow = new LinearLayout(this);
         modHeaderRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -2418,6 +2435,23 @@ public final class OgdSetupActivity extends Activity {
             rbrlp.leftMargin = gap;
             rbRow.addView(rbRemoveBtn, rbrlp);
         }
+
+        Button rbSiteBtn = new Button(this);
+        rbSiteBtn.setText("Open grimraynbow.com (Filter Builder)");
+        OgdDialogs.styleChoiceButton(rbSiteBtn, false);
+        rbSiteBtn.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.grimraynbow.com")));
+            } catch (Exception ex) {
+                if (manageStatusView != null) {
+                    manageStatusView.setText("No browser app found to open https://www.grimraynbow.com");
+                }
+            }
+        });
+        LinearLayout.LayoutParams rbSiteLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rbSiteLp.topMargin = OgdDialogs.dp(this, 6);
+        stepContainer.addView(rbSiteBtn, rbSiteLp);
 
         LinearLayout modHeaderRow = new LinearLayout(this);
         modHeaderRow.setOrientation(LinearLayout.HORIZONTAL);
