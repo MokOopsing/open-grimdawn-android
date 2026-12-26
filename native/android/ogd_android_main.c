@@ -1993,11 +1993,114 @@ static void ogd_hook_on_attack(X86Ctx *ctx)
     if (g_orig_on_attack) g_orig_on_attack(ctx);
 }
 
+/* ---- Live DPS Tracker ---- */
+#define OGD_DPS_CAP 256
+typedef struct {
+    uint64_t ts_ms;
+    float dmg;
+    uint8_t is_crit;
+} OgdDpsSample;
+
+static pthread_mutex_t g_dps_lock = PTHREAD_MUTEX_INITIALIZER;
+static OgdDpsSample g_dps_ring[OGD_DPS_CAP];
+static int g_dps_head = 0;
+static float g_dps_peak_hit = 0.0f;
+static uint64_t g_dps_last_hit_ms = 0;
+
+static void ogd_dps_record(float dmg, int is_crit)
+{
+    if (!(dmg > 0.0f && dmg < 1e9f)) return;
+    uint64_t now = ogd_now_ms();
+    pthread_mutex_lock(&g_dps_lock);
+    if (g_dps_last_hit_ms != 0 && now > g_dps_last_hit_ms + 15000ull) {
+        g_dps_peak_hit = 0.0f;
+    }
+    g_dps_ring[g_dps_head].ts_ms = now;
+    g_dps_ring[g_dps_head].dmg = dmg;
+    g_dps_ring[g_dps_head].is_crit = is_crit ? 1 : 0;
+    g_dps_head = (g_dps_head + 1) % OGD_DPS_CAP;
+    if (dmg > g_dps_peak_hit) g_dps_peak_hit = dmg;
+    g_dps_last_hit_ms = now;
+    pthread_mutex_unlock(&g_dps_lock);
+}
+
+__attribute__((visibility("hidden"))) void ogd_dps_snapshot(float *out_dps, float *out_peak,
+                                                            uint32_t *out_hits, int *out_active)
+{
+    uint64_t now = ogd_now_ms();
+    float sum = 0.0f;
+    uint32_t hits = 0;
+    uint64_t oldest = now;
+    pthread_mutex_lock(&g_dps_lock);
+    if (g_dps_last_hit_ms != 0 && now > g_dps_last_hit_ms + 15000ull) {
+        g_dps_peak_hit = 0.0f;
+    }
+    for (int i = 0; i < OGD_DPS_CAP; ++i) {
+        uint64_t ts = g_dps_ring[i].ts_ms;
+        if (ts == 0 || now < ts || (now - ts) > 5000ull) continue;
+        sum += g_dps_ring[i].dmg;
+        hits++;
+        if (ts < oldest) oldest = ts;
+    }
+    float peak = g_dps_peak_hit;
+    pthread_mutex_unlock(&g_dps_lock);
+    float elapsed = (hits > 0 && now > oldest) ? (float)(now - oldest) * 0.001f : 1.0f;
+    if (elapsed < 1.0f) elapsed = 1.0f;
+    if (elapsed > 5.0f) elapsed = 5.0f;
+    if (out_dps) *out_dps = (hits > 0) ? (sum / elapsed) : 0.0f;
+    if (out_peak) *out_peak = peak;
+    if (out_hits) *out_hits = hits;
+    if (out_active) *out_active = (hits > 0) ? 1 : 0;
+}
+
+__attribute__((visibility("hidden"))) void ogd_dps_reset(void)
+{
+    pthread_mutex_lock(&g_dps_lock);
+    memset(g_dps_ring, 0, sizeof(g_dps_ring));
+    g_dps_head = 0;
+    g_dps_peak_hit = 0.0f;
+    g_dps_last_hit_ms = 0;
+    pthread_mutex_unlock(&g_dps_lock);
+}
+
+/* ---- Auto-Cast Skill Slot ---- */
+static _Atomic int g_autocast_slot = 0;
+static _Atomic int g_autocast_interval_s = 12;
+static uint16_t g_autocast_buttons = 0;
+
+__attribute__((visibility("hidden"))) void ogd_autocast_set(int slot, int interval_s)
+{
+    if (slot < 0) slot = 0;
+    if (slot > 10) slot = 10;
+    if (interval_s < 3) interval_s = 3;
+    if (interval_s > 30) interval_s = 30;
+    atomic_store_explicit(&g_autocast_slot, slot, memory_order_relaxed);
+    atomic_store_explicit(&g_autocast_interval_s, interval_s, memory_order_relaxed);
+}
+
+static uint16_t autocast_slot_to_bit(int slot)
+{
+    switch (slot) {
+    case 1:  return 0x4000u; /* X */
+    case 2:  return 0x8000u; /* Y */
+    case 3:  return 0x2000u; /* B */
+    case 4:  return 0x1000u; /* A */
+    case 5:  return 0x0100u; /* LB */
+    case 6:  return 0x0200u; /* RB */
+    case 7:  return 0x0001u; /* D-Pad Up */
+    case 8:  return 0x0002u; /* D-Pad Down */
+    case 9:  return 0x0004u; /* D-Pad Left */
+    case 10: return 0x0008u; /* D-Pad Right */
+    default: return 0u;
+    }
+}
+
 static void ogd_hook_combat_hit(X86Ctx *ctx)
 {
     float dmg = ldsf(ctx->esp + 4u);
     if (dmg > 0.0f) {
         ogd_rumble_submit(1, 40, 105, 125);
+        ogd_dps_record(dmg, 0);
     }
     if (g_orig_combat_hit) g_orig_combat_hit(ctx);
 }
@@ -2007,6 +2110,7 @@ static void ogd_hook_combat_crit(X86Ctx *ctx)
     float dmg = ldsf(ctx->esp + 4u);
     if (dmg > 0.0f) {
         ogd_rumble_submit(1, 90, 210, 185);
+        ogd_dps_record(dmg, 1);
     }
     if (g_orig_combat_crit) g_orig_combat_crit(ctx);
 }
@@ -2127,7 +2231,7 @@ static void ogd_touch_clear_all(void)
 
 static void ogd_push_pad(void)
 {
-    uint16_t btns = (uint16_t)(g_pad_buttons | g_pad_hat | g_pad_stick_dpad | g_touch_buttons);
+    uint16_t btns = (uint16_t)(g_pad_buttons | g_pad_hat | g_pad_stick_dpad | g_touch_buttons | g_autocast_buttons);
     uint8_t lt = g_pad_lt > g_touch_lt ? g_pad_lt : g_touch_lt;
     uint8_t rt = g_pad_rt > g_touch_rt ? g_pad_rt : g_touch_rt;
     int16_t lx = (g_pad_lx != 0 || g_pad_ly != 0) ? g_pad_lx : g_touch_lx;
@@ -3028,6 +3132,33 @@ void android_main(struct android_app *app)
             have_ts = 0;
             last_mx = -1;
             last_my = -1;
+        }
+
+        {
+            static uint64_t ac_last_fire_ms = 0;
+            static uint64_t ac_release_ms = 0;
+            int ac_slot = atomic_load_explicit(&g_autocast_slot, memory_order_relaxed);
+            int ac_interval_s = atomic_load_explicit(&g_autocast_interval_s, memory_order_relaxed);
+            uint16_t ac_bit = autocast_slot_to_bit(ac_slot);
+            uint64_t now_ac = ogd_now_ms();
+            int paused_ac = atomic_load_explicit(&g_app_paused, memory_order_acquire);
+            if (ac_bit == 0u || ui_active || vmouse || paused_ac) {
+                if (g_autocast_buttons != 0u) {
+                    g_autocast_buttons = 0u;
+                    ogd_push_pad();
+                }
+            } else {
+                if (g_autocast_buttons != 0u && now_ac >= ac_release_ms) {
+                    g_autocast_buttons = 0u;
+                    ogd_push_pad();
+                } else if (g_autocast_buttons == 0u &&
+                           (ac_last_fire_ms == 0 || now_ac >= ac_last_fire_ms + (uint64_t)ac_interval_s * 1000ull)) {
+                    ac_last_fire_ms = now_ac;
+                    ac_release_ms = now_ac + 90ull;
+                    g_autocast_buttons = ac_bit;
+                    ogd_push_pad();
+                }
+            }
         }
     }
 }

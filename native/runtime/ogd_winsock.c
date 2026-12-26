@@ -12,6 +12,7 @@
 #include <netinet/tcp.h>
 #include <poll.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,7 +20,25 @@
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/types.h>
+#include <time.h>
 #include <unistd.h>
+
+static _Atomic uint64_t g_winsock_last_io_ns = 0;
+
+static uint64_t ws_now_ns(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
+__attribute__((visibility("hidden"))) int ogd_winsock_is_active(void)
+{
+    uint64_t last = atomic_load_explicit(&g_winsock_last_io_ns, memory_order_relaxed);
+    if (!last) return 0;
+    uint64_t now = ws_now_ns();
+    return (now >= last && (now - last) < 5000000000ull) ? 1 : 0;
+}
 
 #define A(i) rt_arg(ctx, (i))
 #define RET(v) (ctx->eax = (uint32_t)(v))
@@ -408,6 +427,7 @@ static void ws_sendto(X86Ctx *ctx)
     ssize_t rc = sendto(fd, buf ? rt_ptr(buf) : NULL, (size_t)(len > 0 ? len : 0), flags,
                         slen ? (const struct sockaddr *)&ss : NULL, slen);
     if (rc < 0) { set_wsa_err_from_errno(errno); RET(WIN_SOCKET_ERROR); return; }
+    if (rc > 0) atomic_store_explicit(&g_winsock_last_io_ns, ws_now_ns(), memory_order_relaxed);
     tls_wsa_err = 0;
     RET((uint32_t)rc);
 }
@@ -437,6 +457,7 @@ static void ws_recvfrom(X86Ctx *ctx)
     ssize_t rc = recvfrom(fd, buf ? rt_ptr(buf) : NULL, (size_t)(len > 0 ? len : 0), flags,
                           A(4) ? (struct sockaddr *)&ss : NULL, A(4) ? &slen : NULL);
     if (rc < 0) { set_wsa_err_from_errno(errno); RET(WIN_SOCKET_ERROR); return; }
+    if (rc > 0) atomic_store_explicit(&g_winsock_last_io_ns, ws_now_ns(), memory_order_relaxed);
     if (A(4) && A(5)) host_to_win_sa((const struct sockaddr *)&ss, slen, A(4), A(5));
     tls_wsa_err = 0;
     RET((uint32_t)rc);

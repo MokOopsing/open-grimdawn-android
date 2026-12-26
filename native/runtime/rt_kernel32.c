@@ -8,6 +8,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #ifdef __ANDROID__
 #include <linux/futex.h>
 #include <sys/syscall.h>
@@ -801,17 +803,60 @@ static void k_GetLocaleInfoA(X86Ctx *ctx)
 static void k_GetUserDefaultLCID(X86Ctx *ctx) { RET(0x0409); }
 
 /* ---- time ---- */
+extern int ogd_winsock_is_active(void) __attribute__((weak));
+
+static pthread_mutex_t g_clock_lock = PTHREAD_MUTEX_INITIALIZER;
+static int g_clock_init = 0;
+static uint64_t g_last_real_ns = 0;
+static uint64_t g_virt_ns = 0;
+static _Atomic int g_game_speed_pct = 100;
+
+static uint64_t rt_guest_ticks_ns(void)
+{
+    pthread_mutex_lock(&g_clock_lock);
+    uint64_t real = host_ticks_ns();
+    if (!g_clock_init) {
+        g_clock_init = 1;
+        g_last_real_ns = real;
+        g_virt_ns = real;
+    } else {
+        uint64_t delta = (real > g_last_real_ns) ? (real - g_last_real_ns) : 0ull;
+        int pct = atomic_load_explicit(&g_game_speed_pct, memory_order_relaxed);
+        if (ogd_winsock_is_active && ogd_winsock_is_active()) pct = 100;
+        if (pct < 100) pct = 100;
+        if (pct > 200) pct = 200;
+        g_virt_ns += (delta * (uint64_t)pct) / 100ull;
+        g_last_real_ns = real;
+    }
+    uint64_t out = g_virt_ns;
+    pthread_mutex_unlock(&g_clock_lock);
+    return out;
+}
+
+__attribute__((visibility("hidden"))) void ogd_set_game_speed_pct(int pct)
+{
+    if (pct < 100) pct = 100;
+    if (pct > 200) pct = 200;
+    (void)rt_guest_ticks_ns();
+    atomic_store_explicit(&g_game_speed_pct, pct, memory_order_relaxed);
+}
+
+__attribute__((visibility("hidden"))) int ogd_get_game_speed_pct(void)
+{
+    return atomic_load_explicit(&g_game_speed_pct, memory_order_relaxed);
+}
+
 static void k_QueryPerformanceFrequency(X86Ctx *ctx) { st32(ARG(0), 10000000); st32(ARG(0) + 4, 0); RET(1); }
 
 static void k_QueryPerformanceCounter(X86Ctx *ctx)
 {
-    uint64_t t = host_ticks_ns() / 100;
+    uint64_t t = rt_guest_ticks_ns() / 100;
     st32(ARG(0), (uint32_t)t);
     st32(ARG(0) + 4, (uint32_t)(t >> 32));
     RET(1);
 }
 
-static void k_GetTickCount(X86Ctx *ctx) { RET((uint32_t)(host_ticks_ns() / 1000000)); }
+static void k_GetTickCount(X86Ctx *ctx) { RET((uint32_t)(rt_guest_ticks_ns() / 1000000)); }
 
 static void k_GetSystemTimeAsFileTime(X86Ctx *ctx)
 {
@@ -1187,7 +1232,7 @@ static void s_CommandLineToArgvW(X86Ctx *ctx)
     RET(buf);
 }
 
-static void w_timeGetTime(X86Ctx *ctx) { RET((uint32_t)(host_ticks_ns() / 1000000)); }
+static void w_timeGetTime(X86Ctx *ctx) { RET((uint32_t)(rt_guest_ticks_ns() / 1000000)); }
 
 static const HleDef winmm[] = {
     {"winmm.dll", "timeBeginPeriod", k_RetZero, 1},

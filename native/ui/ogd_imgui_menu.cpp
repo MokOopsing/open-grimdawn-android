@@ -59,6 +59,10 @@ int   ogd_rumble_get_strength(void) __attribute__((weak));
 void  ogd_rumble_set_strength(int s) __attribute__((weak));
 void  ogd_rumble_test(void) __attribute__((weak));
 void  ogd_request_text_input(void) __attribute__((weak));
+void  ogd_set_game_speed_pct(int pct) __attribute__((weak));
+void  ogd_dps_snapshot(float *out_dps, float *out_peak, uint32_t *out_hits, int *out_active) __attribute__((weak));
+void  ogd_dps_reset(void) __attribute__((weak));
+void  ogd_autocast_set(int slot, int interval_s) __attribute__((weak));
 void  ogd_get_system_telemetry(int *out_bat_pct, float *out_bat_temp_c,
                                int *out_app_ram_mb, int *out_avail_ram_mb,
                                float *out_cpu_pct) __attribute__((weak));
@@ -117,6 +121,10 @@ struct MenuSettings {
     float touch_opacity = 0.55f;
     float touch_scale = 1.00f;
     int vmouse_trigger = 0;     /* 0=R3 tap, 1=Select+R3, 2=Off (Menu Only) */
+    int game_speed = 0;         /* 0=100%, 1=125%, 2=150%, 3=200% */
+    int show_dps = 0;           /* 0=off, 1=combat only, 2=always visible */
+    int autocast_slot = 0;      /* 0=off, 1..10 gamepad button */
+    int autocast_interval = 12; /* 3..30 seconds */
 };
 
 struct Telemetry {
@@ -412,6 +420,22 @@ void load_settings_from_ini() {
                 cfg.vmouse_trigger = atoi(v);
                 if (cfg.vmouse_trigger < 0) cfg.vmouse_trigger = 0;
                 if (cfg.vmouse_trigger > 2) cfg.vmouse_trigger = 2;
+            } else if (!strcasecmp(k, "game_speed")) {
+                int gs = atoi(v);
+                if (gs >= 190) cfg.game_speed = 3;
+                else if (gs >= 140) cfg.game_speed = 2;
+                else if (gs >= 115) cfg.game_speed = 1;
+                else cfg.game_speed = 0;
+            } else if (!strcasecmp(k, "show_dps")) {
+                cfg.show_dps = atoi(v);
+                if (cfg.show_dps < 0 || cfg.show_dps > 2) cfg.show_dps = 0;
+            } else if (!strcasecmp(k, "autocast_slot")) {
+                cfg.autocast_slot = atoi(v);
+                if (cfg.autocast_slot < 0 || cfg.autocast_slot > 10) cfg.autocast_slot = 0;
+            } else if (!strcasecmp(k, "autocast_interval")) {
+                cfg.autocast_interval = atoi(v);
+                if (cfg.autocast_interval < 3) cfg.autocast_interval = 3;
+                if (cfg.autocast_interval > 30) cfg.autocast_interval = 30;
             }
         }
         fclose(f);
@@ -421,6 +445,9 @@ void load_settings_from_ini() {
     if (ogd_audio_get_rolloff_scale) cfg.rolloff_scale = ogd_audio_get_rolloff_scale();
     if (ogd_rumble_set_mode) ogd_rumble_set_mode(cfg.rumble_mode);
     if (ogd_rumble_set_strength) ogd_rumble_set_strength(cfg.rumble_strength);
+    static const int kSpeedPcts[] = {100, 125, 150, 200};
+    if (ogd_set_game_speed_pct) ogd_set_game_speed_pct(kSpeedPcts[cfg.game_speed & 3]);
+    if (ogd_autocast_set) ogd_autocast_set(cfg.autocast_slot, cfg.autocast_interval);
     g_cfg = cfg;
     if (g_boot_render_res < 0) g_boot_render_res = cfg.render_res;
     g_cfg_loaded = true;
@@ -472,6 +499,11 @@ void save_settings_to_ini() {
         fprintf(f, "touch_opacity = %.2f\n", g_cfg.touch_opacity);
         fprintf(f, "touch_scale = %.2f\n", g_cfg.touch_scale);
         fprintf(f, "vmouse_trigger = %d\n", g_cfg.vmouse_trigger);
+        static const int kSpeedPctsSave[] = {100, 125, 150, 200};
+        fprintf(f, "game_speed = %d\n", kSpeedPctsSave[g_cfg.game_speed & 3]);
+        fprintf(f, "show_dps = %d\n", g_cfg.show_dps);
+        fprintf(f, "autocast_slot = %d\n", g_cfg.autocast_slot);
+        fprintf(f, "autocast_interval = %d\n", g_cfg.autocast_interval);
         fclose(f);
         if (f) rename(tmp, path);
     }
@@ -777,6 +809,55 @@ void draw_touch_controls() {
                         pressed ? text_active : text_idle, b.label);
         }
     }
+}
+
+static void fmt_compact_dmg(float v, char *out, size_t cap) {
+    if (v >= 1000000.0f) snprintf(out, cap, "%.2fM", v * 1e-6f);
+    else if (v >= 1000.0f) snprintf(out, cap, "%.1fk", v * 1e-3f);
+    else snprintf(out, cap, "%.0f", v);
+}
+
+void draw_dps_pill() {
+    if (!ogd_dps_snapshot) return;
+    float dps = 0.0f, peak = 0.0f;
+    uint32_t hits = 0;
+    int active = 0;
+    ogd_dps_snapshot(&dps, &peak, &hits, &active);
+    if (g_cfg.show_dps == 1 && !active) return;
+
+    char dps_s[24], peak_s[24], label[80];
+    fmt_compact_dmg(dps, dps_s, sizeof(dps_s));
+    fmt_compact_dmg(peak, peak_s, sizeof(peak_s));
+    if (peak > 0.0f) {
+        snprintf(label, sizeof(label), "DPS %s | Peak %s", dps_s, peak_s);
+    } else {
+        snprintf(label, sizeof(label), "DPS %s", dps_s);
+    }
+
+    float w = ImGui::CalcTextSize(label).x + 28.0f;
+    if (w < 118.0f) w = 118.0f;
+    float x = (float)g_fb_w - w - kPillX;
+    float y = (!g_cfg.hide_corner_pills && !g_in_game && g_update_label[0] != '\0')
+                  ? (kPillY + kPillH + 8.0f)
+                  : kPillY;
+
+    ImGui::SetNextWindowPos(ImVec2(x, y), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(w, kPillH), ImGuiCond_Always);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 8.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.08f, 0.07f, 0.06f, 0.68f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.76f, 0.56f, 0.24f, 0.78f));
+
+    ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                             ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
+                             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav |
+                             ImGuiWindowFlags_NoInputs;
+    if (ImGui::Begin("##OgdDpsPill", nullptr, flags)) {
+        ImGui::TextColored(ImVec4(0.95f, 0.82f, 0.52f, 1.0f), "%s", label);
+    }
+    ImGui::End();
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(2);
 }
 
 void draw_fps_pill() {
@@ -1137,6 +1218,35 @@ void draw_performance_driver_section() {
     ImGui::SetNextItemWidth(ctrl_w);
     if (ImGui::Combo("Performance Overlay", &g_cfg.show_fps, kPerfModes, 3)) changed = true;
 
+    static const char *const kSpeedLabels[] = {
+        "1.0x (Normal)",
+        "1.25x (Brisk)",
+        "1.5x (Fast)",
+        "2.0x (Turbo)"
+    };
+    static const int kSpeedPctsUi[] = {100, 125, 150, 200};
+    if (g_cfg.game_speed < 0 || g_cfg.game_speed > 3) g_cfg.game_speed = 0;
+    ImGui::SetNextItemWidth(ctrl_w);
+    if (ImGui::Combo("Game Speed", &g_cfg.game_speed, kSpeedLabels, 4)) {
+        if (ogd_set_game_speed_pct) ogd_set_game_speed_pct(kSpeedPctsUi[g_cfg.game_speed]);
+        changed = true;
+    }
+    ImGui::TextDisabled("Auto-locks to 1.0x during LAN multiplayer.");
+
+    static const char *const kDpsModes[] = {
+        "Off",
+        "Combat Only",
+        "Always Visible"
+    };
+    if (g_cfg.show_dps < 0 || g_cfg.show_dps > 2) g_cfg.show_dps = 0;
+    ImGui::SetNextItemWidth(ctrl_w);
+    if (ImGui::Combo("DPS Meter", &g_cfg.show_dps, kDpsModes, 3)) changed = true;
+    if (g_cfg.show_dps > 0) {
+        if (ImGui::Button("Reset DPS Peak", ImVec2(200.0f, 34.0f))) {
+            if (ogd_dps_reset) ogd_dps_reset();
+        }
+    }
+
     bool hide_pills = g_cfg.hide_corner_pills != 0;
     if (ImGui::Checkbox("Hide Top-Corner Menu Pill (Use L3+R3)", &hide_pills)) {
         g_cfg.hide_corner_pills = hide_pills ? 1 : 0;
@@ -1240,6 +1350,29 @@ void draw_camera_input_tab() {
         g_open = false;
         if (ogd_request_text_input) ogd_request_text_input();
     }
+
+    draw_section_heading("Auto-Cast Skill Slot", true);
+    static const char *const kAcSlots[] = {
+        "Off", "X", "Y", "B", "A", "LB", "RB",
+        "D-Pad Up", "D-Pad Down", "D-Pad Left", "D-Pad Right"
+    };
+    if (g_cfg.autocast_slot < 0 || g_cfg.autocast_slot > 10) g_cfg.autocast_slot = 0;
+    bool ac_changed = false;
+    ImGui::SetNextItemWidth(420.0f);
+    if (ImGui::Combo("Auto-Cast Button", &g_cfg.autocast_slot, kAcSlots, 11)) {
+        ac_changed = true;
+    }
+    if (g_cfg.autocast_slot > 0) {
+        ImGui::SetNextItemWidth(420.0f);
+        if (ImGui::SliderInt("Repeat Interval", &g_cfg.autocast_interval, 3, 30, "%d s")) {
+            ac_changed = true;
+        }
+    }
+    if (ac_changed) {
+        if (ogd_autocast_set) ogd_autocast_set(g_cfg.autocast_slot, g_cfg.autocast_interval);
+        save_settings_to_ini();
+    }
+    ImGui::TextWrapped("Re-presses one skill button automatically for upkeep buffs (e.g. Blood of Dreeg, Word of Renewal). Pauses in menus and Virtual Mouse mode.");
 
     ImGui::Separator();
     ImGui::TextColored(ImVec4(0.92f, 0.74f, 0.36f, 1.0f), "Controller Shortcuts");
@@ -2077,6 +2210,9 @@ int ogd_imgui_build_c_frame(OgdImFrame *out_frame) {
         }
         if (g_cfg.show_fps) {
             draw_fps_pill();
+        }
+        if (g_cfg.show_dps > 0) {
+            draw_dps_pill();
         }
         draw_precompile_pill();
         if (!g_cfg.hide_corner_pills && !g_in_game && g_update_label[0] != '\0' && draw_update_pill()) {
