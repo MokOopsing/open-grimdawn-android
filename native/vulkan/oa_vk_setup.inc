@@ -177,9 +177,14 @@ static int init_vulkan(void) {
     }
     pvkGetPhysicalDeviceProperties(g_phys, &prop);
     g_is_mali = (prop.vendorID == 0x13B5u);
-    logf_("GPU %s vendor=0x%x mali=%d api %u.%u", prop.deviceName, prop.vendorID, g_is_mali,
-          VK_API_VERSION_MAJOR(prop.apiVersion), VK_API_VERSION_MINOR(prop.apiVersion));
-    if (prop.apiVersion >= VK_API_VERSION_1_2 && pvkGetPhysicalDeviceProperties2) {
+    g_is_powervr = (prop.vendorID == 0x1010u);
+    g_is_non_adreno = (prop.vendorID != 0x5143u);
+    uint32_t effective_api = (req_api < prop.apiVersion) ? req_api : prop.apiVersion;
+    logf_("GPU %s vendor=0x%x mali=%d pvr=%d non_adreno=%d api %u.%u eff %u.%u",
+          prop.deviceName, prop.vendorID, g_is_mali, g_is_powervr, g_is_non_adreno,
+          VK_API_VERSION_MAJOR(prop.apiVersion), VK_API_VERSION_MINOR(prop.apiVersion),
+          VK_API_VERSION_MAJOR(effective_api), VK_API_VERSION_MINOR(effective_api));
+    if (effective_api >= VK_API_VERSION_1_2 && pvkGetPhysicalDeviceProperties2) {
         VkPhysicalDeviceDriverProperties drv = {
             .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES
         };
@@ -207,18 +212,28 @@ static int init_vulkan(void) {
     prepare_shader_variants = 1;
     record_shader_variants = 1;
     logf_("RENDER_WAITS short=%d", short_render_waits);
+    const VkFormatFeatureFlags need_ds = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
     pvkGetPhysicalDeviceFormatProperties(g_phys, VK_FORMAT_D24_UNORM_S8_UINT, &fp);
-    if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) g_d24s8 = VK_FORMAT_D32_SFLOAT_S8_UINT;
+    if ((fp.optimalTilingFeatures & need_ds) != need_ds) g_d24s8 = VK_FORMAT_D32_SFLOAT_S8_UINT;
     pvkGetPhysicalDeviceFormatProperties(g_phys, VK_FORMAT_D16_UNORM, &fp);
-    if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) g_d16 = VK_FORMAT_D32_SFLOAT;
+    if ((fp.optimalTilingFeatures & need_ds) != need_ds) g_d16 = VK_FORMAT_D32_SFLOAT;
 
     VkPhysicalDeviceFeatures2 avail_f2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
-    pvkGetPhysicalDeviceFeatures2(g_phys, &avail_f2);
+    VkPhysicalDeviceVulkan13Features avail_f13 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+    if (pvkGetPhysicalDeviceFeatures2 && effective_api >= VK_API_VERSION_1_1) {
+        if (effective_api >= VK_API_VERSION_1_3) {
+            avail_f2.pNext = &avail_f13;
+        }
+        pvkGetPhysicalDeviceFeatures2(g_phys, &avail_f2);
+        avail_f2.pNext = NULL;
+    } else if (pvkGetPhysicalDeviceFeatures) {
+        pvkGetPhysicalDeviceFeatures(g_phys, &avail_f2.features);
+    }
     {
         extern void ogd_scaling_init_defaults_for_gpu(const char *gpu_name, int is_mali, int has_bc);
         extern int ogd_force_sw_bc(void);
         int raw_bc = (avail_f2.features.textureCompressionBC != VK_FALSE);
-        ogd_scaling_init_defaults_for_gpu(prop.deviceName, g_is_mali, raw_bc);
+        ogd_scaling_init_defaults_for_gpu(prop.deviceName, g_is_mali || g_is_powervr, raw_bc);
         g_has_bc = raw_bc && !ogd_force_sw_bc();
     }
     g_has_aniso = avail_f2.features.samplerAnisotropy != VK_FALSE;
@@ -234,10 +249,11 @@ static int init_vulkan(void) {
         g_has_fill_non_solid = 0;
         logf_("VULKAN_SAFE_MODE active=1 (conservative extensions, no pipeline cache, FIFO)");
     }
-    logf_("GPU_CAPS vendor=0x%x mali=%d bc=%d aniso=%d dclamp=%d dbias=%d indep=%d dual=%d wire=%d clip=%d api=%u.%u",
-          prop.vendorID, g_is_mali, g_has_bc, g_has_aniso, g_has_depth_clamp, g_has_depth_bias_clamp,
+    logf_("GPU_CAPS vendor=0x%x mali=%d pvr=%d non_adreno=%d bc=%d aniso=%d dclamp=%d dbias=%d indep=%d dual=%d wire=%d clip=%d api=%u.%u eff_api=%u.%u",
+          prop.vendorID, g_is_mali, g_is_powervr, g_is_non_adreno, g_has_bc, g_has_aniso, g_has_depth_clamp, g_has_depth_bias_clamp,
           g_has_indep_blend, g_has_dual_src_blend, g_has_fill_non_solid, g_has_clip_dist,
-          VK_API_VERSION_MAJOR(prop.apiVersion), VK_API_VERSION_MINOR(prop.apiVersion));
+          VK_API_VERSION_MAJOR(prop.apiVersion), VK_API_VERSION_MINOR(prop.apiVersion),
+          VK_API_VERSION_MAJOR(effective_api), VK_API_VERSION_MINOR(effective_api));
 
     qi.queueFamilyIndex = g_qfam;
     qi.queueCount = 1;
@@ -286,8 +302,8 @@ static int init_vulkan(void) {
     /* Avoid HOST_CACHED placed mappings; Adreno 830 Turnip v32 can read stale cache lines across submits. */
     has_placed = 0;
     uint32_t base_ext_count = dci.enabledExtensionCount;
-    int is_vk13 = prop.apiVersion >= VK_API_VERSION_1_3;
-    int is_vk12 = prop.apiVersion >= VK_API_VERSION_1_2;
+    int is_vk13 = (effective_api >= VK_API_VERSION_1_3) && (avail_f13.dynamicRendering != VK_FALSE);
+    int is_vk12 = effective_api >= VK_API_VERSION_1_2;
     void **tail_pnext = NULL;
     if (is_vk13) {
         f13.dynamicRendering = VK_TRUE;
@@ -400,6 +416,14 @@ static int init_vulkan(void) {
     }
     if (!pvkCmdBindVertexBuffers2)
         pvkCmdBindVertexBuffers2 = (PFN_vkCmdBindVertexBuffers2)pvkGetDeviceProcAddr(g_dev, "vkCmdBindVertexBuffers2EXT");
+    if (!pvkCmdBindVertexBuffers2) {
+        logf_("VULKAN_UNSUPPORTED: driver %s (api %u.%u, eff %u.%u) lacks vkCmdBindVertexBuffers2/EXT_extended_dynamic_state",
+              prop.deviceName, VK_API_VERSION_MAJOR(prop.apiVersion), VK_API_VERSION_MINOR(prop.apiVersion),
+              VK_API_VERSION_MAJOR(effective_api), VK_API_VERSION_MINOR(effective_api));
+        rt_fatal("Vulkan driver (%s, api %u.%u) lacks VK_EXT_extended_dynamic_state (vkCmdBindVertexBuffers2).",
+                 prop.deviceName, VK_API_VERSION_MAJOR(prop.apiVersion), VK_API_VERSION_MINOR(prop.apiVersion));
+        return 0;
+    }
     if (g_map_alignment)
         g_map_placed = (PFN_vkMapMemory2KHR)pvkGetDeviceProcAddr(g_dev, "vkMapMemory2KHR");
     g_dynamic_map_mode = g_map_placed != NULL;

@@ -6,7 +6,7 @@
 #define OA_VK_SURF_FN X(vkCreateAndroidSurfaceKHR)
 #endif
 #define VK_FUNCS(X) \
-    X(vkDestroyInstance) X(vkDestroySurfaceKHR) X(vkEnumeratePhysicalDevices) X(vkGetPhysicalDeviceProperties) X(vkGetPhysicalDeviceFeatures2) X(vkGetPhysicalDeviceQueueFamilyProperties) \
+    X(vkDestroyInstance) X(vkDestroySurfaceKHR) X(vkEnumeratePhysicalDevices) X(vkGetPhysicalDeviceProperties) X(vkGetPhysicalDeviceFeatures) X(vkGetPhysicalDeviceFeatures2) X(vkGetPhysicalDeviceQueueFamilyProperties) \
     X(vkGetPhysicalDeviceMemoryProperties) X(vkEnumerateDeviceExtensionProperties) X(vkGetPhysicalDeviceFormatProperties) X(vkCreateDevice) X(vkGetDeviceProcAddr) OA_VK_SURF_FN \
     X(vkGetPhysicalDeviceSurfaceCapabilitiesKHR) X(vkGetPhysicalDeviceSurfaceFormatsKHR) X(vkGetPhysicalDeviceSurfacePresentModesKHR) X(vkGetPhysicalDeviceSurfaceSupportKHR) X(vkGetPhysicalDeviceProperties2)
 #define VKD_FUNCS(X) \
@@ -16,7 +16,7 @@
     X(vkDestroyCommandPool) X(vkFlushMappedMemoryRanges) X(vkResetCommandPool) X(vkAllocateCommandBuffers) X(vkBeginCommandBuffer) X(vkEndCommandBuffer) X(vkQueueSubmit) X(vkQueueWaitIdle) X(vkCreateFence) X(vkWaitForFences) \
     X(vkResetFences) X(vkGetFenceStatus) X(vkDestroyFence) X(vkCreateSemaphore) X(vkDestroySemaphore) X(vkCreateSwapchainKHR) X(vkDestroySwapchainKHR) X(vkGetSwapchainImagesKHR) X(vkAcquireNextImageKHR) X(vkQueuePresentKHR) \
     X(vkCmdPipelineBarrier) X(vkCmdCopyBufferToImage) X(vkCmdCopyImageToBuffer) X(vkCmdCopyImage) X(vkCmdBlitImage) X(vkCmdClearColorImage) X(vkCmdClearDepthStencilImage) X(vkCmdBeginRendering) \
-    X(vkCmdEndRendering) X(vkCmdBindPipeline) X(vkCmdSetViewport) X(vkCmdSetScissor) X(vkCmdSetStencilReference) X(vkCmdSetBlendConstants) X(vkCmdBindVertexBuffers2) X(vkCmdWriteTimestamp) \
+    X(vkCmdEndRendering) X(vkCmdBindPipeline) X(vkCmdSetViewport) X(vkCmdSetScissor) X(vkCmdSetStencilReference) X(vkCmdSetBlendConstants) X(vkCmdBindVertexBuffers) X(vkCmdBindVertexBuffers2) X(vkCmdWriteTimestamp) \
     X(vkCmdBindIndexBuffer) X(vkCmdDraw) X(vkCmdDrawIndexed) X(vkCreateQueryPool) X(vkGetQueryPoolResults) X(vkCmdResetQueryPool) X(vkCmdBeginQuery) X(vkCmdEndQuery) X(vkCreateDescriptorPool) X(vkDestroyDescriptorPool) X(vkAllocateDescriptorSets) X(vkUpdateDescriptorSets) X(vkCmdBindDescriptorSets) X(vkCmdPushConstants)
 #define X(n) static PFN_##n p##n;
 VK_FUNCS(X)
@@ -42,7 +42,7 @@ static VkFormat g_d24s8 = VK_FORMAT_D24_UNORM_S8_UINT;
 static VkFormat g_d16 = VK_FORMAT_D16_UNORM;
 static int g_has_bc = 1, g_has_aniso = 1, g_has_depth_clamp = 1, g_has_depth_bias_clamp = 1;
 static int g_has_indep_blend = 1, g_has_dual_src_blend = 1, g_has_fill_non_solid = 1, g_has_clip_dist = 1;
-static int g_has_fmt_list = 1, g_is_mali = 0;
+static int g_has_fmt_list = 1, g_is_mali = 0, g_is_powervr = 0, g_is_non_adreno = 0;
 static PFN_vkMapMemory2KHR g_map_placed;
 static int g_dynamic_map_mode;
 static uint64_t g_dynamic_reserved;

@@ -287,7 +287,7 @@ static HRESULT create_texture(const uint32_t *desc, const oa_init *init, oa_tex 
     if (bind & 0x40) { /* depth stencil */
         t->is_depth = 1;
         t->is_rt = 1;
-        if (!is3d && !g_is_mali && !init && (bind & 0x08u) &&
+        if (!is3d && !(g_is_mali || g_is_powervr) && !init && (bind & 0x08u) &&
             t->w == t->h && t->w >= 512u && t->w <= 2048u && t->layers == 1u) {
             extern int ogd_shadow_2x(void);
             if (ogd_shadow_2x()) {
@@ -323,7 +323,7 @@ static HRESULT create_texture(const uint32_t *desc, const oa_init *init, oa_tex 
                 flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
         }
         if (bind & 0x20) { usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT; t->is_rt = 1; }
-        if ((bind & 0x20u) && !is3d && !g_is_mali && !init && t->fmt == 85u &&
+        if ((bind & 0x20u) && !is3d && !(g_is_mali || g_is_powervr) && !init && t->fmt == 85u &&
             t->w == t->h && t->w >= 512u && t->w <= 2048u && t->layers == 1u) {
             extern int ogd_shadow_2x(void);
             if (ogd_shadow_2x()) {
@@ -718,7 +718,7 @@ static HRESULT COM d_create_sampler(obj *d, const uint32_t *x, oa_state **out) {
         ci.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
         if (g_has_aniso && af_device_limit > 1.0f) {
             float max_a = (float)x[5];
-            if (g_is_mali && max_a > 4.0f) max_a = 4.0f;
+            if ((g_is_mali || g_is_powervr) && max_a > 4.0f) max_a = 4.0f;
             if (max_a > af_device_limit) max_a = af_device_limit;
             ci.anisotropyEnable = VK_TRUE;
             ci.maxAnisotropy = max_a;
@@ -735,14 +735,14 @@ static HRESULT COM d_create_sampler(obj *d, const uint32_t *x, oa_state **out) {
     const int is_material_sampler = !ci.compareEnable &&
         ci.minFilter == VK_FILTER_LINEAR && ci.magFilter == VK_FILTER_LINEAR &&
         ci.maxLod > ci.minLod && (f & 0x180u) == 0;
-    if (is_material_sampler && !g_is_mali)
+    if (is_material_sampler && !(g_is_mali || g_is_powervr))
         ci.mipLodBias -= 0.35f;
     if (pvkCreateSampler(g_dev, &ci, NULL, &s->sampler)) logf_("sampler failed");
     /* Material samplers can be selected at draw time. Leave comparison,
        point and single-mip filters on their native sampler. */
     if (is_material_sampler) {
         static const float lod_biases[3] = {-0.26f, -0.58f, -1.00f};
-        float mali_cap = g_is_mali ? (af_device_limit < 4.0f ? af_device_limit : 4.0f) : af_device_limit;
+        float mali_cap = (g_is_mali || g_is_powervr) ? (af_device_limit < 4.0f ? af_device_limit : 4.0f) : af_device_limit;
         float base_lod_bias = ci.mipLodBias;
         ci.anisotropyEnable = (g_has_aniso && mali_cap > 1.0f) ? VK_TRUE : VK_FALSE;
         ci.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;

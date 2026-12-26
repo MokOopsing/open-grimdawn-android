@@ -330,7 +330,7 @@ static void oa_imgui_render(oa_chain *s, oa_frame *f, uint32_t idx)
     pvkCmdSetViewport(f->cmd, 0, 1, &vp);
 
     const VkDeviceSize vb_off = 0;
-    pvkCmdBindVertexBuffers2(f->cmd, 0, 1, &vb->buf, &vb_off, NULL, NULL);
+    pvkCmdBindVertexBuffers(f->cmd, 0, 1, &vb->buf, &vb_off);
     pvkCmdBindIndexBuffer(f->cmd, ib->buf, 0, VK_INDEX_TYPE_UINT16);
     pvkCmdBindDescriptorSets(f->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, imgui_layout, 0, 1, &imgui_set, 0, NULL);
 

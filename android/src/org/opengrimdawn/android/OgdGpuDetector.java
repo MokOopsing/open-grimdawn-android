@@ -103,7 +103,11 @@ final class OgdGpuDetector {
 
         String low = (vendor + " " + renderer).toLowerCase(Locale.ROOT);
         boolean isAdreno = low.contains("adreno") || low.contains("qualcomm");
-        boolean isMali = !isAdreno && (low.contains("mali") || low.contains("immortalis") || low.contains("arm"));
+        boolean isPowerVr = !isAdreno && (low.contains("powervr") || low.contains("imagination")
+                || low.contains("rogue") || low.contains("bxm") || low.contains("bxs"));
+        boolean isXclipse = !isAdreno && !isPowerVr && (low.contains("xclipse") || low.contains("samsung"));
+        boolean isMali = !isAdreno && (isPowerVr || isXclipse || low.contains("mali")
+                || low.contains("immortalis") || low.contains("arm"));
         return new GpuInfo(vendor, renderer, isAdreno, isMali, false);
     }
 }
