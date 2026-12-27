@@ -163,4 +163,7 @@ int host_list_dir(const char *path, void (*fn)(void *u, const char *name), void 
 void rt_log(const char *fmt, ...);
 void rt_fatal(const char *fmt, ...) __attribute__((noreturn));
 
+/* Case-insensitive fallback resolver for paths under OGD_GAME_ROOT. */
+int ogd_resolve_ci_path(const char *path, char *out, size_t cap);
+
 #endif

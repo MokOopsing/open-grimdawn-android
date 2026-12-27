@@ -186,6 +186,84 @@ static int ogd_neg_check_locked(const char *norm, uint64_t h1, uint64_t h2)
     return 0;
 }
 
+/* Case-insensitive ENOENT fallback for paths under OGD_GAME_ROOT.
+ * Grim Dawn builds paths such as ".\Settings\Text_DE\aom\..." with mixed case,
+ * whereas Android internal storage (ext4/f2fs) is case-sensitive. */
+int ogd_resolve_ci_path(const char *path, char *out, size_t cap)
+{
+    if (!path || !out || cap < 2) return 0;
+    const char *root = getenv("OGD_GAME_ROOT");
+    if (!root || !*root) return 0;
+
+    size_t rlen = strlen(root);
+    while (rlen > 1 && root[rlen - 1] == '/') rlen--;
+    if (strncmp(path, root, rlen) != 0) return 0;
+    if (path[rlen] != '/' && path[rlen] != '\0') return 0;
+
+    if (rlen >= cap) return 0;
+    memcpy(out, root, rlen);
+    size_t cur_len = rlen;
+    out[cur_len] = '\0';
+
+    const char *p = path + rlen;
+    while (*p == '/') p++;
+    if (!*p) {
+        struct stat st;
+        return stat(out, &st) == 0;
+    }
+
+    while (*p) {
+        const char *start = p;
+        while (*p && *p != '/') p++;
+        size_t slen = (size_t)(p - start);
+        while (*p == '/') p++;
+
+        if (slen == 0 || (slen == 1 && start[0] == '.')) continue;
+        if (slen == 2 && start[0] == '.' && start[1] == '.') return 0;
+        if (slen >= 256) return 0;
+
+        char seg[256];
+        memcpy(seg, start, slen);
+        seg[slen] = '\0';
+
+        /* Fast path: exact segment match. */
+        size_t base_len = cur_len;
+        if (base_len + 1 + slen >= cap) return 0;
+        out[base_len] = '/';
+        memcpy(out + base_len + 1, seg, slen + 1);
+
+        struct stat st;
+        if (stat(out, &st) == 0) {
+            cur_len = base_len + 1 + slen;
+            continue;
+        }
+        if (errno != ENOENT) return 0;
+
+        /* Slow path: case-insensitive scan of current directory. */
+        out[base_len] = '\0';
+        DIR *d = opendir(out);
+        if (!d) return 0;
+
+        int found = 0;
+        struct dirent *de;
+        while ((de = readdir(d)) != NULL) {
+            if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
+            if (strcasecmp(de->d_name, seg) == 0) {
+                size_t mlen = strlen(de->d_name);
+                if (base_len + 1 + mlen >= cap) { closedir(d); return 0; }
+                out[base_len] = '/';
+                memcpy(out + base_len + 1, de->d_name, mlen + 1);
+                cur_len = base_len + 1 + mlen;
+                found = 1;
+                break;
+            }
+        }
+        closedir(d);
+        if (!found) return 0;
+    }
+    return 1;
+}
+
 static void ogd_neg_record(const char *norm, uint64_t h1, uint64_t h2)
 {
     uint32_t fslot = (uint32_t)(h1 & (OGD_NEG_CACHE_CAP - 1));
@@ -200,6 +278,8 @@ static void ogd_neg_record(const char *norm, uint64_t h1, uint64_t h2)
         *sl = '\0';
         struct stat st;
         if (stat(parent, &st) == 0 || errno != ENOENT) break;
+        char ci_parent[512];
+        if (ogd_resolve_ci_path(parent, ci_parent, sizeof(ci_parent))) break;
         ogd_neg_hash(parent, &dh1[dcnt], &dh2[dcnt]);
         ++dcnt;
     }
@@ -317,9 +397,33 @@ static void k_CreateFileA(X86Ctx *ctx)
     }
 
     int fd = -1;
+    const char *open_path = path;
+    char ci_path[512];
     if (path[0]) {
         __atomic_fetch_add(&ogd_perf_fuse_opens, 1, __ATOMIC_RELAXED);
         fd = open(path, flags, 0644);
+        if (fd < 0 && errno == ENOENT) {
+            if (ogd_resolve_ci_path(path, ci_path, sizeof(ci_path))) {
+                fd = open(ci_path, flags, 0644);
+                if (fd >= 0) open_path = ci_path;
+            } else if (flags & O_CREAT) {
+                char parent[512];
+                snprintf(parent, sizeof(parent), "%s", path);
+                char *sl = strrchr(parent, '/');
+                if (sl && sl > parent && sl[1] != '\0') {
+                    const char *base = sl + 1;
+                    *sl = '\0';
+                    char ci_parent[512];
+                    if (ogd_resolve_ci_path(parent, ci_parent, sizeof(ci_parent))) {
+                        int n = snprintf(ci_path, sizeof(ci_path), "%s/%s", ci_parent, base);
+                        if (n > 0 && (size_t)n < sizeof(ci_path)) {
+                            fd = open(ci_path, flags, 0644);
+                            if (fd >= 0) open_path = ci_path;
+                        }
+                    }
+                }
+            }
+        }
     }
     if (fd < 0) {
         int err = errno;
@@ -336,7 +440,7 @@ static void k_CreateFileA(X86Ctx *ctx)
     int64_t fsz = -1;
     uint8_t *rb = NULL;
     size_t rcap = 0;
-    if (!writable && is_archive_path(path)) {
+    if (!writable && is_archive_path(open_path)) {
         struct stat st;
         if (fstat(fd, &st) == 0 && st.st_size >= 0) {
             fsz = (int64_t)st.st_size;
@@ -351,7 +455,7 @@ static void k_CreateFileA(X86Ctx *ctx)
             pthread_mutex_lock(&f_slots[i].lock);
             f_slots[i].fd = fd;
             f_slots[i].writable = writable;
-            snprintf(f_slots[i].path, sizeof(f_slots[i].path), "%s", path);
+            snprintf(f_slots[i].path, sizeof(f_slots[i].path), "%s", open_path);
             f_slots[i].rbuf = rb;
             f_slots[i].rbuf_cap = rcap;
             f_slots[i].rbuf_off = 0;
@@ -567,10 +671,14 @@ static void k_GetFileAttributesExA(X86Ctx *ctx)
     struct stat st;
     __atomic_fetch_add(&ogd_perf_fuse_stats, 1, __ATOMIC_RELAXED);
     if (stat(path, &st) != 0) {
-        if (errno == ENOENT) ogd_neg_record(norm, nh1, nh2);
-        set_err(2);
-        RET(0);
-        return;
+        char ci_path[512];
+        if (errno != ENOENT || !ogd_resolve_ci_path(path, ci_path, sizeof(ci_path))
+                || stat(ci_path, &st) != 0) {
+            if (errno == ENOENT) ogd_neg_record(norm, nh1, nh2);
+            set_err(2);
+            RET(0);
+            return;
+        }
     }
     if (info) {
         memset(rt_ptr(info), 0, 36);
@@ -962,9 +1070,13 @@ static void k_FindFirstFileExA(X86Ctx *ctx)
     w_norm_path(raw, norm, sizeof(norm));
     if (!norm[0]) { set_err(2); RET(0xFFFFFFFFu); return; }
 
-    char dir_path[512], pat[256];
+    char dir_path[512], pat[256], ci_dir[512];
     split_dir_pattern(norm, dir_path, sizeof(dir_path), pat, sizeof(pat));
     DIR *d = opendir(dir_path);
+    if (!d && errno == ENOENT && ogd_resolve_ci_path(dir_path, ci_dir, sizeof(ci_dir))) {
+        d = opendir(ci_dir);
+        if (d) snprintf(dir_path, sizeof(dir_path), "%s", ci_dir);
+    }
     if (!d) {
         rt_log("FindFirstFileExA(\"%s\" -> \"%s\" pat=\"%s\") -> NOT FOUND", raw ? raw : "", dir_path, pat);
         set_err(2);

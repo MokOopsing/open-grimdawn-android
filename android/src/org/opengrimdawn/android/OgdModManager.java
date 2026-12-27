@@ -5,22 +5,28 @@ import android.content.Context;
 import android.net.Uri;
 
 import java.io.BufferedInputStream;
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -33,6 +39,19 @@ final class OgdModManager {
     private static final String MODS_DIR = "mods";
     private static final String MODS_DISABLED_DIR = "mods_disabled";
     private static final String DISABLED_SUFFIX = ".disabled";
+    private static final Pattern RAINBOW_HEADER_PATTERN = Pattern.compile(
+            "settings[\\\\/]+text_([a-z]{2,5})(?:[\\\\/]+([a-z0-9_]+))?[\\\\/]+([^\\\\/\\r\\n]+\\.txt)",
+            Pattern.CASE_INSENSITIVE);
+
+    private static final class RainbowHeaderHint {
+        final String subdir;   // e.g. "aom" or "" for directly under text_<lang>/
+        final String filename; // canonical filename from header comment
+
+        RainbowHeaderHint(String subdir, String filename) {
+            this.subdir = subdir;
+            this.filename = filename;
+        }
+    }
 
     static final class RainbowStatus {
         final boolean installed;
@@ -121,21 +140,29 @@ final class OgdModManager {
         File disabledDir = new File(settingsRoot, langDirName + DISABLED_SUFFIX);
         if (disabledDir.exists()) deleteRecursive(disabledDir);
 
-        String relTarget = "en".equals(lang) ? langDirName : (langDirName + "/aom");
-        File targetDir = new File(settingsRoot, relTarget);
-        if (!targetDir.exists() && !targetDir.mkdirs()) {
-            throw new IOException("Could not create folder: " + targetDir.getAbsolutePath());
-        }
-        String targetCanon = targetDir.getCanonicalPath();
+        String defaultRelTarget = "en".equals(lang) ? langDirName : (langDirName + "/aom");
+        String settingsCanon = settingsRoot.getCanonicalPath();
         ContentResolver cr = ctx.getContentResolver();
         byte[] buf = new byte[16384];
         int copied = 0;
+        Set<String> targetRels = new LinkedHashSet<>();
         for (int i = 0; i < uris.size(); ++i) {
             Uri uri = uris.get(i);
-            String rawName = OgdDriverManager.queryDisplayName(ctx, uri);
+            RainbowHeaderHint hint = peekRainbowHeader(cr, uri);
+            String relTarget = defaultRelTarget;
+            if (hint != null) {
+                relTarget = hint.subdir.isEmpty() ? langDirName : (langDirName + "/" + hint.subdir);
+            }
+            File targetDir = new File(settingsRoot, relTarget);
+            if (!targetDir.exists() && !targetDir.mkdirs()) {
+                throw new IOException("Could not create folder: " + targetDir.getAbsolutePath());
+            }
+            String rawName = (hint != null && hint.filename != null)
+                    ? hint.filename
+                    : OgdDriverManager.queryDisplayName(ctx, uri);
             String cleanName = sanitizeTxtFilename(rawName, i);
             File outFile = new File(targetDir, cleanName);
-            ensureUnderRoot(targetCanon, outFile);
+            ensureUnderRoot(settingsCanon, outFile);
             try (InputStream raw = cr.openInputStream(uri)) {
                 if (raw == null) throw new IOException("Could not open selected file: " + cleanName);
                 try (InputStream in = new BufferedInputStream(raw);
@@ -143,10 +170,39 @@ final class OgdModManager {
                     copyStream(in, out, buf);
                 }
             }
+            targetRels.add("settings/" + relTarget + "/");
             copied++;
         }
+        String destSummary = targetRels.isEmpty()
+                ? ("settings/" + defaultRelTarget + "/")
+                : joinNames(new ArrayList<>(targetRels));
         return "Installed Rainbow Filter (" + copied + " .txt file" + (copied == 1 ? "" : "s")
-                + " into settings/" + relTarget + "/).";
+                + " into " + destSummary + ").";
+    }
+
+    private static RainbowHeaderHint peekRainbowHeader(ContentResolver cr, Uri uri) {
+        try (InputStream raw = cr.openInputStream(uri)) {
+            if (raw == null) return null;
+            BufferedReader reader = new BufferedReader(new InputStreamReader(raw, StandardCharsets.UTF_8));
+            for (int lineIdx = 0; lineIdx < 30; ++lineIdx) {
+                String line = reader.readLine();
+                if (line == null) break;
+                Matcher m = RAINBOW_HEADER_PATTERN.matcher(line);
+                if (m.find()) {
+                    String sub = m.group(2);
+                    String fname = m.group(3);
+                    if (fname == null) continue;
+                    fname = fname.trim();
+                    if (!isSafeSegment(fname)) continue;
+                    String cleanSub = (sub == null) ? "" : sub.trim().toLowerCase(Locale.US);
+                    if (!cleanSub.isEmpty() && !isSafeSegment(cleanSub)) cleanSub = "";
+                    return new RainbowHeaderHint(cleanSub, fname);
+                }
+            }
+        } catch (Exception ignored) {
+            return null;
+        }
+        return null;
     }
 
     private static boolean isZipFileOrName(Context ctx, Uri uri, String name) {
@@ -172,6 +228,7 @@ final class OgdModManager {
         if (!s.toLowerCase(Locale.US).endsWith(".txt")) {
             s = s + ".txt";
         }
+        s = s.replaceFirst("(?i)\\s+\\(\\d+\\)(?=\\.txt$)", "");
         return s;
     }
 

@@ -3353,10 +3353,11 @@ public final class OgdSetupActivity extends Activity {
                 "Portugu\u00eas / Portuguese (text_pt/aom)",
                 "Italiano / Italian (text_it/aom)",
                 "\ud55c\uad6d\uc5b4 / Korean (text_ko/aom)",
-                "\u65e5\u672c\u8a9e / Japanese (text_ja/aom)"
+                "\u65e5\u672c\u8a9e / Japanese (text_ja/aom)",
+                "Ti\u1ebfng Vi\u1ec7t / Vietnamese (text_vi/aom)"
         };
         final String[] codes = new String[]{
-                "en", "de", "fr", "es", "pl", "ru", "cs", "zh", "pt", "it", "ko", "ja"
+                "en", "de", "fr", "es", "pl", "ru", "cs", "zh", "pt", "it", "ko", "ja", "vi"
         };
         OgdDialogs.show(new AlertDialog.Builder(this)
                 .setTitle("Select Game Language")

@@ -1071,11 +1071,15 @@ static void u_stdio_common_vfprintf(X86Ctx *ctx)
 static void u_fopen(X86Ctx *ctx)
 {
     const char *gpath = rt_str(A(0));
-    char path[1024];
+    char path[1024], ci_path[1024];
     u_norm_path(gpath, path, sizeof(path));
     const char *mode = rt_str(A(1));
     errno = 0;
     FILE *fp = (path[0] && mode) ? fopen(path, mode) : NULL;
+    if (!fp && path[0] && mode && mode[0] == 'r' && errno == ENOENT
+            && ogd_resolve_ci_path(path, ci_path, sizeof(ci_path))) {
+        fp = fopen(ci_path, mode);
+    }
     RET(u_file_alloc(fp));
 }
 
@@ -1083,11 +1087,15 @@ static void u_fopen_s(X86Ctx *ctx)
 {
     uint32_t outp = A(0);
     const char *gpath = rt_str(A(1));
-    char path[1024];
+    char path[1024], ci_path[1024];
     u_norm_path(gpath, path, sizeof(path));
     const char *mode = rt_str(A(2));
     errno = 0;
     FILE *fp = (path[0] && mode) ? fopen(path, mode) : NULL;
+    if (!fp && path[0] && mode && mode[0] == 'r' && errno == ENOENT
+            && ogd_resolve_ci_path(path, ci_path, sizeof(ci_path))) {
+        fp = fopen(ci_path, mode);
+    }
     int err = errno;
     uint32_t gf = u_file_alloc(fp);
     if (outp) st32(outp, gf);
@@ -1343,7 +1351,12 @@ static void u_findfirst(X86Ctx *ctx)
     }
     if (!pat[0]) snprintf(pat, sizeof(pat), "*");
 
+    char ci_dir[1024];
     DIR *d = opendir(dir_path);
+    if (!d && errno == ENOENT && ogd_resolve_ci_path(dir_path, ci_dir, sizeof(ci_dir))) {
+        d = opendir(ci_dir);
+        if (d) snprintf(dir_path, sizeof(dir_path), "%s", ci_dir);
+    }
     if (!d) { RET((uint32_t)-1); return; }
 
     pthread_mutex_lock(&u_find_lock);
@@ -1897,11 +1910,16 @@ static void p_codecvt_always_noconv(X86Ctx *ctx) { (void)ctx; RET(1); }
 static void p_codecvt_ok(X86Ctx *ctx) { (void)ctx; RET(3 /* noconv */); }
 static void p_fiopen(X86Ctx *ctx)
 {
-    char path[1024];
+    char path[1024], ci_path[1024];
     u_norm_path(rt_str(A(0)), path, sizeof(path));
     int mode = (int)A(1);
     const char *m = (mode & 2) ? ((mode & 1) ? "r+b" : "wb") : "rb";
+    errno = 0;
     FILE *fp = path[0] ? fopen(path, m) : NULL;
+    if (!fp && path[0] && m[0] == 'r' && errno == ENOENT
+            && ogd_resolve_ci_path(path, ci_path, sizeof(ci_path))) {
+        fp = fopen(ci_path, m);
+    }
     RET(u_file_alloc(fp));
 }
 static void p_streambuf_sputn(X86Ctx *ctx)
