@@ -96,27 +96,37 @@ final class OgdModManager {
         return new RainbowStatus(false, false, 0, "Not Installed");
     }
 
-    static String installRainbowFiles(Context ctx, List<Uri> uris, File gameRoot) throws IOException {
+    static boolean isRainbowZipSelection(Context ctx, List<Uri> uris) {
+        if (uris == null || uris.size() != 1) return false;
+        Uri single = uris.get(0);
+        String name = OgdDriverManager.queryDisplayName(ctx, single);
+        return isZipFileOrName(ctx, single, name);
+    }
+
+    static String installRainbowFiles(Context ctx, List<Uri> uris, File gameRoot, String langCode) throws IOException {
         if (gameRoot == null) throw new IOException("No game install folder selected.");
         if (uris == null || uris.isEmpty()) throw new IOException("No Rainbow Filter files selected.");
-        if (uris.size() == 1) {
-            Uri single = uris.get(0);
-            String name = OgdDriverManager.queryDisplayName(ctx, single);
-            if (isZipFileOrName(ctx, single, name)) {
-                return installRainbowZip(ctx, single, gameRoot);
-            }
+        if (isRainbowZipSelection(ctx, uris)) {
+            return installRainbowZip(ctx, uris.get(0), gameRoot);
         }
+        String lang = (langCode == null) ? "" : langCode.trim().toLowerCase(Locale.US);
+        lang = lang.replaceAll("[^a-z]", "");
+        if (lang.isEmpty() || lang.length() > 5) lang = "en";
+
         File settingsRoot = new File(gameRoot, SETTINGS_DIR);
         if (!settingsRoot.exists() && !settingsRoot.mkdirs()) {
             throw new IOException("Could not create settings folder: " + settingsRoot.getAbsolutePath());
         }
-        File disabledDir = new File(settingsRoot, "text_en" + DISABLED_SUFFIX);
+        String langDirName = "text_" + lang;
+        File disabledDir = new File(settingsRoot, langDirName + DISABLED_SUFFIX);
         if (disabledDir.exists()) deleteRecursive(disabledDir);
-        File textEnDir = new File(settingsRoot, "text_en");
-        if (!textEnDir.exists() && !textEnDir.mkdirs()) {
-            throw new IOException("Could not create folder: " + textEnDir.getAbsolutePath());
+
+        String relTarget = "en".equals(lang) ? langDirName : (langDirName + "/aom");
+        File targetDir = new File(settingsRoot, relTarget);
+        if (!targetDir.exists() && !targetDir.mkdirs()) {
+            throw new IOException("Could not create folder: " + targetDir.getAbsolutePath());
         }
-        String textEnCanon = textEnDir.getCanonicalPath();
+        String targetCanon = targetDir.getCanonicalPath();
         ContentResolver cr = ctx.getContentResolver();
         byte[] buf = new byte[16384];
         int copied = 0;
@@ -124,8 +134,8 @@ final class OgdModManager {
             Uri uri = uris.get(i);
             String rawName = OgdDriverManager.queryDisplayName(ctx, uri);
             String cleanName = sanitizeTxtFilename(rawName, i);
-            File outFile = new File(textEnDir, cleanName);
-            ensureUnderRoot(textEnCanon, outFile);
+            File outFile = new File(targetDir, cleanName);
+            ensureUnderRoot(targetCanon, outFile);
             try (InputStream raw = cr.openInputStream(uri)) {
                 if (raw == null) throw new IOException("Could not open selected file: " + cleanName);
                 try (InputStream in = new BufferedInputStream(raw);
@@ -136,7 +146,7 @@ final class OgdModManager {
             copied++;
         }
         return "Installed Rainbow Filter (" + copied + " .txt file" + (copied == 1 ? "" : "s")
-                + " into settings/text_en/).";
+                + " into settings/" + relTarget + "/).";
     }
 
     private static boolean isZipFileOrName(Context ctx, Uri uri, String name) {

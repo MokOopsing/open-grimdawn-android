@@ -2762,7 +2762,13 @@ public final class OgdSetupActivity extends Activity {
             } else if (data.getData() != null) {
                 uris.add(data.getData());
             }
-            if (!uris.isEmpty()) startInstallRainbowFiles(uris);
+            if (!uris.isEmpty()) {
+                if (OgdModManager.isRainbowZipSelection(this, uris)) {
+                    startInstallRainbowFiles(uris, "en");
+                } else {
+                    promptRainbowLanguageAndInstall(uris);
+                }
+            }
             return;
         }
         if (data.getData() == null) return;
@@ -3334,7 +3340,35 @@ public final class OgdSetupActivity extends Activity {
         });
     }
 
-    private void startInstallRainbowFiles(List<Uri> uris) {
+    private void promptRainbowLanguageAndInstall(final List<Uri> uris) {
+        final String[] labels = new String[]{
+                "English (text_en)",
+                "Deutsch / German (text_de/aom)",
+                "Fran\u00e7ais / French (text_fr/aom)",
+                "Espa\u00f1ol / Spanish (text_es/aom)",
+                "Polski / Polish (text_pl/aom)",
+                "\u0420\u0443\u0441\u0441\u043a\u0438\u0439 / Russian (text_ru/aom)",
+                "\u010ce\u0161tina / Czech (text_cs/aom)",
+                "\u4e2d\u6587 / Chinese (text_zh/aom)",
+                "Portugu\u00eas / Portuguese (text_pt/aom)",
+                "Italiano / Italian (text_it/aom)",
+                "\ud55c\uad6d\uc5b4 / Korean (text_ko/aom)",
+                "\u65e5\u672c\u8a9e / Japanese (text_ja/aom)"
+        };
+        final String[] codes = new String[]{
+                "en", "de", "fr", "es", "pl", "ru", "cs", "zh", "pt", "it", "ko", "ja"
+        };
+        OgdDialogs.show(new AlertDialog.Builder(this)
+                .setTitle("Select Game Language")
+                .setItems(labels, (d, which) -> {
+                    if (which >= 0 && which < codes.length) {
+                        startInstallRainbowFiles(uris, codes[which]);
+                    }
+                })
+                .setNegativeButton("Cancel", null));
+    }
+
+    private void startInstallRainbowFiles(List<Uri> uris, String langCode) {
         if (selectedRoot == null) return;
         final File root = selectedRoot;
         busy = true;
@@ -3342,7 +3376,7 @@ public final class OgdSetupActivity extends Activity {
         if (manageStatusView != null) manageStatusView.setText("Installing Rainbow Filter...");
         executor.execute(() -> {
             try {
-                String msg = OgdModManager.installRainbowFiles(this, uris, root);
+                String msg = OgdModManager.installRainbowFiles(this, uris, root, langCode);
                 finishManageTask(msg);
             } catch (Exception ex) {
                 finishManageTask("Rainbow Filter install failed: " + ex.getMessage());
