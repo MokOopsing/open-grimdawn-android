@@ -88,6 +88,7 @@ typedef struct {
     int enabled;      /* 1 if touch controls mode is enabled (Auto w/o gamepad or Always On) */
     int user_hidden;  /* 1 if user toggled Hide Pad via on-screen quick pill */
     int rmb_armed;    /* 1 if user armed one-shot RMB right-click quick pill */
+    int hover_mode;   /* 1 if user toggled Hover-only (tooltip inspect, no click) quick pill */
     int lp_active;    /* 1 if direct-touch long-press right-click ring is charging */
     float lp_nx;      /* normalized [0..1] screen position of long-press indicator */
     float lp_ny;

@@ -1764,6 +1764,7 @@ static int g_touch_rstick_pid = -1;
 static int g_touch_btn_pid[OGD_TB_COUNT] = {-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1};
 static _Atomic int g_touch_user_hidden = 0;
 static _Atomic int g_touch_rmb_armed = 0;
+static _Atomic int g_touch_hover_mode = 0;
 static _Atomic int g_dtouch_lp_active = 0;
 static _Atomic float g_dtouch_lp_nx = 0.0f, g_dtouch_lp_ny = 0.0f, g_dtouch_lp_prog = 0.0f;
 static int g_dtouch_pid = -1;
@@ -2266,7 +2267,24 @@ void ogd_touch_toggle_user_hidden(void)
 void ogd_touch_toggle_rmb_armed(void)
 {
     int cur = atomic_load_explicit(&g_touch_rmb_armed, memory_order_relaxed);
-    atomic_store_explicit(&g_touch_rmb_armed, cur ? 0 : 1, memory_order_release);
+    int next = cur ? 0 : 1;
+    atomic_store_explicit(&g_touch_rmb_armed, next, memory_order_release);
+    if (next) {
+        atomic_store_explicit(&g_touch_hover_mode, 0, memory_order_release);
+    }
+}
+
+void ogd_touch_toggle_hover_mode(void)
+{
+    int cur = atomic_load_explicit(&g_touch_hover_mode, memory_order_relaxed);
+    int next = cur ? 0 : 1;
+    atomic_store_explicit(&g_touch_hover_mode, next, memory_order_release);
+    if (next) {
+        atomic_store_explicit(&g_touch_rmb_armed, 0, memory_order_release);
+        g_touch_park_ms = 0ull;
+    } else {
+        g_touch_park_ms = ogd_now_ms() + 250ull;
+    }
 }
 
 static void ogd_dtouch_clear_lp_visual(void)
@@ -2300,6 +2318,7 @@ int ogd_touch_ctrl_render_state(OgdTouchRenderState *out)
     out->enabled = enabled;
     out->user_hidden = hidden;
     out->rmb_armed = atomic_load_explicit(&g_touch_rmb_armed, memory_order_relaxed);
+    out->hover_mode = atomic_load_explicit(&g_touch_hover_mode, memory_order_relaxed);
     out->lp_active = atomic_load_explicit(&g_dtouch_lp_active, memory_order_acquire);
     out->lp_nx = atomic_load_explicit(&g_dtouch_lp_nx, memory_order_relaxed);
     out->lp_ny = atomic_load_explicit(&g_dtouch_lp_ny, memory_order_relaxed);
@@ -2794,6 +2813,52 @@ static int32_t ogd_on_input_event(struct android_app *app, AInputEvent *event)
                 }
             }
             if (is_touch) {
+                int hover_on = atomic_load_explicit(&g_touch_hover_mode, memory_order_relaxed);
+                if (hover_on) {
+                    if (action == AMOTION_EVENT_ACTION_DOWN || action == AMOTION_EVENT_ACTION_POINTER_DOWN) {
+                        if (g_dtouch_pid < 0 && p_cnt > 0) {
+                            int32_t pid = AMotionEvent_getPointerId(event, ev_idx);
+                            float px = AMotionEvent_getX(event, ev_idx);
+                            float py = AMotionEvent_getY(event, ev_idx);
+                            int gx = (int)px, gy = (int)py;
+                            ogd_surface_to_game((int)px, (int)py, &gx, &gy);
+                            ogd_dtouch_flush_auto_up();
+                            ogd_dtouch_clear_lp_visual();
+                            g_touch_park_ms = 0ull;
+                            g_dtouch_pid = pid;
+                            g_dtouch_state = 0;
+                            g_dtouch_gx = gx;
+                            g_dtouch_gy = gy;
+                            rt_android_mouse_move(gx, gy);
+                        }
+                    } else if (action == AMOTION_EVENT_ACTION_MOVE) {
+                        if (g_dtouch_pid >= 0) {
+                            for (size_t i = 0; i < p_cnt; ++i) {
+                                if (AMotionEvent_getPointerId(event, i) == g_dtouch_pid) {
+                                    float px = AMotionEvent_getX(event, i);
+                                    float py = AMotionEvent_getY(event, i);
+                                    int gx = (int)px, gy = (int)py;
+                                    ogd_surface_to_game((int)px, (int)py, &gx, &gy);
+                                    g_dtouch_gx = gx;
+                                    g_dtouch_gy = gy;
+                                    rt_android_mouse_move(gx, gy);
+                                    break;
+                                }
+                            }
+                        }
+                    } else if (action == AMOTION_EVENT_ACTION_UP ||
+                               action == AMOTION_EVENT_ACTION_POINTER_UP ||
+                               action == AMOTION_EVENT_ACTION_CANCEL) {
+                        int32_t pid = (p_cnt > 0) ? AMotionEvent_getPointerId(event, ev_idx) : -1;
+                        if (g_dtouch_pid >= 0 && (action == AMOTION_EVENT_ACTION_CANCEL || pid == g_dtouch_pid)) {
+                            /* Leave cursor in place (no click, no auto-park) so the tooltip stays open. */
+                            g_dtouch_pid = -1;
+                            g_dtouch_state = 0;
+                            g_touch_park_ms = 0ull;
+                        }
+                    }
+                    return 1;
+                }
                 int lp_rmb = 1;
                 if (ogd_touch_ctrl_ext_cfg) ogd_touch_ctrl_ext_cfg(&lp_rmb, NULL);
                 if (action == AMOTION_EVENT_ACTION_DOWN || action == AMOTION_EVENT_ACTION_POINTER_DOWN) {
@@ -3380,7 +3445,7 @@ void android_main(struct android_app *app)
             }
         }
         if (g_touch_park_ms != 0ull) {
-            if (vmouse || ui_active) {
+            if (vmouse || ui_active || atomic_load_explicit(&g_touch_hover_mode, memory_order_relaxed)) {
                 g_touch_park_ms = 0ull;
             } else if (ogd_now_ms() >= g_touch_park_ms) {
                 g_touch_park_ms = 0ull;

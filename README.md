@@ -255,14 +255,14 @@ Open Grim Dawn includes a native POSIX Winsock (`ws2_32` / `wsock32` / `iphlpapi
 | **`L1 / R1`** *(drawer open)* | Switch between sections inside the `L3+R3` settings drawer |
 | **`R3`** *(click Right Stick)* | Toggle **Virtual Mouse Cursor** (`A` = Left Click, `B` = Right Click) |
 | **D-Pad / Face Buttons / Triggers** | Skills, Evade/Dash, Inventory, Skill Tree, NPC Dialogue · Full drawer navigation (`A` = Select, `B` / `Start` = Close) |
-| **Touchscreen** | Direct tap support on menus & HUD · **Long-press (~380 ms)** or top-left **`RMB`** pill sends **Right-Click** (assign skills to hotbar slots, equip/sell items) · 1-tap **`Hide Pad` / `Show Pad`** quick toggle · Drag-to-reposition & per-group resize (`65%–150%`) in **Controls → Edit Touch Layout** |
+| **Touchscreen** | Direct tap support on menus & HUD · **Long-press (~380 ms)** or top-left **`RMB`** pill sends **Right-Click** (assign skills to hotbar slots, equip/sell items) · 1-tap **`Hover`** pill glides the cursor with zero clicks and keeps tooltips open after lifting your finger · 1-tap **`Hide Pad` / `Show Pad`** quick toggle · Drag-to-reposition & per-group resize (`65%–150%`) in **Controls → Edit Touch Layout** |
 
 ### On-Screen Touch Controls & Layout Editor
 
 Phone and tablet players get full **Grim Dawn–themed on-screen touch controls** (obsidian slate plates, weathered brass bezels, dual analog sticks including **Right Stick camera rotation**, directional chevron D-pad, jewel-accented `A/B/X/Y`, and rounded shoulder/utility pills) positioned clear of the bottom skill bar, minimap, and quest tracker:
 
 ![On-Screen Touch Controls In-Game](docs/screenshots/touch_controls_ingame.png)
-*Themed on-screen touch controls live in-game with top-left `Hide Pad` / `RMB` quick pills, `L-Stick` + `R-Stick` camera control, and 1-tap / long-press Right-Click opening Grim Dawn's hotbar skill-assignment menu.*
+*Themed on-screen touch controls live in-game with top-left `Hide Pad` / `RMB` / `Hover` quick pills, `L-Stick` + `R-Stick` camera control, and 1-tap / long-press Right-Click opening Grim Dawn's hotbar skill-assignment menu.*
 
 ![Drag-to-Reposition & Per-Group Resize Touch Layout Editor](docs/screenshots/touch_layout_editor.png)
 *Interactive **Touch Layout Editor** (`Controls & Camera → Edit Touch Layout`): tap any of the 10 control groups to select it, drag to reposition live over the game HUD, and resize individually (`65%–150%`) with automatic `scaling.ini` persistence.*

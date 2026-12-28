@@ -31,6 +31,7 @@ void ogd_android_get_game_size(int *out_w, int *out_h) __attribute__((weak));
 int  ogd_touch_ctrl_render_state(OgdTouchRenderState *out) __attribute__((weak));
 void ogd_touch_toggle_user_hidden(void) __attribute__((weak));
 void ogd_touch_toggle_rmb_armed(void) __attribute__((weak));
+void ogd_touch_toggle_hover_mode(void) __attribute__((weak));
 const char *ogd_vk_driver_label(void) __attribute__((weak));
 const char *ogd_vk_driver_reported(void) __attribute__((weak));
 void ogd_android_get_driver_list(char *out, size_t cap) __attribute__((weak));
@@ -155,6 +156,7 @@ bool g_in_game = false;
 bool g_update_pill_tracking = false;
 bool g_touch_pad_pill_tracking = false;
 bool g_touch_rmb_pill_tracking = false;
+bool g_touch_hover_pill_tracking = false;
 bool g_touch_edit_mode = false;
 OgdTouchCustomLayout g_touch_edit_draft {};
 int g_touch_edit_drag_group = -1;
@@ -819,19 +821,24 @@ void draw_gold_cursor(float vx, float vy) {
 
 static void compute_touch_quick_pills_rect(float *out_y,
                                            float *out_pad_x, float *out_pad_w,
-                                           float *out_rmb_x, float *out_rmb_w) {
+                                           float *out_rmb_x, float *out_rmb_w,
+                                           float *out_hover_x, float *out_hover_w) {
     /* Place below the top-left Menu pill so top-right minimap and quest tracker stay clear. */
     float y = g_cfg.hide_corner_pills ? kPillY : (kPillY + kPillH + 8.0f);
     const float pad_w = 126.0f;
     const float rmb_w = 82.0f;
+    const float hover_w = 104.0f;
     const float gap = 8.0f;
     float pad_x = kPillX;
     float rmb_x = pad_x + pad_w + gap;
+    float hover_x = rmb_x + rmb_w + gap;
     if (out_y) *out_y = y;
     if (out_pad_x) *out_pad_x = pad_x;
     if (out_pad_w) *out_pad_w = pad_w;
     if (out_rmb_x) *out_rmb_x = rmb_x;
     if (out_rmb_w) *out_rmb_w = rmb_w;
+    if (out_hover_x) *out_hover_x = hover_x;
+    if (out_hover_w) *out_hover_w = hover_w;
 }
 
 static void compute_touch_edit_bar_rect(float *out_x, float *out_y, float *out_w, float *out_h) {
@@ -1028,8 +1035,8 @@ void draw_touch_quick_pills() {
     ogd_touch_ctrl_render_state(&st);
     if (!st.enabled) return;
 
-    float y = 0.0f, pad_x = 0.0f, pad_w = 0.0f, rmb_x = 0.0f, rmb_w = 0.0f;
-    compute_touch_quick_pills_rect(&y, &pad_x, &pad_w, &rmb_x, &rmb_w);
+    float y = 0.0f, pad_x = 0.0f, pad_w = 0.0f, rmb_x = 0.0f, rmb_w = 0.0f, hover_x = 0.0f, hover_w = 0.0f;
+    compute_touch_quick_pills_rect(&y, &pad_x, &pad_w, &rmb_x, &rmb_w, &hover_x, &hover_w);
 
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
                              ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
@@ -1082,6 +1089,33 @@ void draw_touch_quick_pills() {
         ImGui::PushStyleColor(ImGuiCol_Border, bd);
         ImGui::PushStyleColor(ImGuiCol_Text, tx);
         ImGui::Button(st.rmb_armed ? "RMB *" : "RMB", ImVec2(rmb_w, kPillH));
+        ImGui::PopStyleColor(4);
+        ImGui::PopStyleVar(2);
+    }
+    ImGui::End();
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(2);
+
+    /* Hover-only (tooltip inspect, no clicks) toggle pill */
+    ImGui::SetNextWindowPos(ImVec2(hover_x, y), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(hover_w, kPillH), ImGuiCond_Always);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+    if (ImGui::Begin("##OgdTouchHoverPill", nullptr, flags)) {
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 16.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, st.hover_mode ? 1.8f : 1.2f);
+        ImVec4 bg = st.hover_mode ? ImVec4(0.14f, 0.34f, 0.38f, 0.94f)
+                                  : ImVec4(0.055f, 0.075f, 0.082f, 0.72f);
+        ImVec4 bd = st.hover_mode ? ImVec4(0.56f, 0.92f, 0.96f, 1.00f)
+                                  : ImVec4(0.67f, 0.58f, 0.40f, 0.62f);
+        ImVec4 tx = st.hover_mode ? ImVec4(0.92f, 0.99f, 1.00f, 1.00f)
+                                  : ImVec4(0.95f, 0.88f, 0.68f, 0.92f);
+        ImGui::PushStyleColor(ImGuiCol_Button, bg);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.18f, 0.40f, 0.44f, 0.96f));
+        ImGui::PushStyleColor(ImGuiCol_Border, bd);
+        ImGui::PushStyleColor(ImGuiCol_Text, tx);
+        ImGui::Button(st.hover_mode ? "Hover *" : "Hover", ImVec2(hover_w, kPillH));
         ImGui::PopStyleColor(4);
         ImGui::PopStyleVar(2);
     }
@@ -1731,7 +1765,7 @@ void draw_camera_input_tab() {
             g_cfg.touch_layout_custom = 0;
             touch_changed = true;
         }
-        ImGui::TextWrapped("Tip: Tap Hide Pad / RMB (top-left) or long-press any skill slot to assign skills. In Gamepad UI, open Skills and press Y to bind skills.");
+        ImGui::TextWrapped("Tip: Tap Hide Pad / RMB / Hover (top-left) or long-press any skill slot to assign skills. Hover lets you inspect classes, skills & items without clicking. In Gamepad UI, open Skills and press Y to bind skills.");
     }
     if (touch_changed) save_settings_to_ini();
 
@@ -2380,6 +2414,7 @@ void ogd_imgui_toggle(void) {
     g_update_pill_tracking = false;
     g_touch_pad_pill_tracking = false;
     g_touch_rmb_pill_tracking = false;
+    g_touch_hover_pill_tracking = false;
     g_prev_hat = 0;
     if (g_open) {
         g_just_opened = true;
@@ -2400,6 +2435,7 @@ void ogd_imgui_set_open(int open) {
     g_update_pill_tracking = false;
     g_touch_pad_pill_tracking = false;
     g_touch_rmb_pill_tracking = false;
+    g_touch_hover_pill_tracking = false;
     g_prev_hat = 0;
     if (g_open) {
         g_just_opened = true;
@@ -2501,12 +2537,14 @@ int ogd_imgui_on_touch(int action, int x, int y, int view_w, int view_h) {
         OgdTouchRenderState tst {};
         if (ogd_touch_ctrl_render_state) ogd_touch_ctrl_render_state(&tst);
         if (tst.enabled) {
-            float ty = 0.0f, px = 0.0f, pw = 0.0f, rx = 0.0f, rw = 0.0f;
-            compute_touch_quick_pills_rect(&ty, &px, &pw, &rx, &rw);
+            float ty = 0.0f, px = 0.0f, pw = 0.0f, rx = 0.0f, rw = 0.0f, hx = 0.0f, hw = 0.0f;
+            compute_touch_quick_pills_rect(&ty, &px, &pw, &rx, &rw, &hx, &hw);
             bool in_pad = (sx >= px - 8.0f && sx <= px + pw + 8.0f &&
                            sy >= ty - 8.0f && sy <= ty + kPillH + 8.0f);
             bool in_rmb = (sx >= rx - 8.0f && sx <= rx + rw + 8.0f &&
                            sy >= ty - 8.0f && sy <= ty + kPillH + 8.0f);
+            bool in_hover = (sx >= hx - 8.0f && sx <= hx + hw + 8.0f &&
+                             sy >= ty - 8.0f && sy <= ty + kPillH + 8.0f);
             if (action == AMOTION_EVENT_ACTION_DOWN && in_pad) {
                 g_touch_pad_pill_tracking = true;
                 pthread_mutex_unlock(&g_lock);
@@ -2541,9 +2579,27 @@ int ogd_imgui_on_touch(int action, int x, int y, int view_w, int view_h) {
                 if (fire && ogd_touch_toggle_rmb_armed) ogd_touch_toggle_rmb_armed();
                 return 1;
             }
+            if (action == AMOTION_EVENT_ACTION_DOWN && in_hover) {
+                g_touch_hover_pill_tracking = true;
+                pthread_mutex_unlock(&g_lock);
+                return 1;
+            }
+            if (g_touch_hover_pill_tracking) {
+                bool fire = false;
+                if (action == AMOTION_EVENT_ACTION_UP) {
+                    g_touch_hover_pill_tracking = false;
+                    fire = in_hover;
+                } else if (action == AMOTION_EVENT_ACTION_CANCEL) {
+                    g_touch_hover_pill_tracking = false;
+                }
+                pthread_mutex_unlock(&g_lock);
+                if (fire && ogd_touch_toggle_hover_mode) ogd_touch_toggle_hover_mode();
+                return 1;
+            }
         } else {
             g_touch_pad_pill_tracking = false;
             g_touch_rmb_pill_tracking = false;
+            g_touch_hover_pill_tracking = false;
         }
 
         if (g_cfg.hide_corner_pills) {
@@ -2777,12 +2833,16 @@ int ogd_imgui_build_c_frame(OgdImFrame *out_frame) {
                 surface_to_fb_coords(vx, vy, &cx, &cy);
                 draw_gold_cursor(cx, cy);
             }
-        } else if (g_cfg.always_show_cursor && ogd_android_get_mouse) {
-            int mx = 0, my = 0;
-            ogd_android_get_mouse(&mx, &my, nullptr);
-            float cx = 0.0f, cy = 0.0f;
-            game_to_fb_coords(mx, my, &cx, &cy);
-            draw_gold_cursor(cx, cy);
+        } else {
+            OgdTouchRenderState hst {};
+            if (ogd_touch_ctrl_render_state) ogd_touch_ctrl_render_state(&hst);
+            if ((g_cfg.always_show_cursor || (hst.enabled && hst.hover_mode)) && ogd_android_get_mouse) {
+                int mx = 0, my = 0;
+                ogd_android_get_mouse(&mx, &my, nullptr);
+                float cx = 0.0f, cy = 0.0f;
+                game_to_fb_coords(mx, my, &cx, &cy);
+                draw_gold_cursor(cx, cy);
+            }
         }
         draw_touch_controls();
     }
