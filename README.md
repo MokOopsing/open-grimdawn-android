@@ -142,7 +142,7 @@ The drawer displays the live **`FPS | Driver`** subtitle at top-left, 5 vertical
 |---|---|
 | **Display & Graphics** | **Quick Profiles** (`Low (30 FPS / Mali)`, `Battery (40 FPS)`, `Balanced (60 FPS)`, `Max (120 Hz)`), **UI Font** selector, **Render Resolution** (`Native`, `83%`, `67%`, auto-paired with **Upscaler**), **Upscaler**, **OLED Grading** (7 presets), **Colorblind Filter** (`Protanopia`/`Deuteranopia`/`Tritanopia`), **Anisotropic Filtering** (`8x`/`16x Forced`), **RCAS Sharpening**, **Pre-UI Subpixel Edge AA**, **Emissive Bloom**, and **2x Shadow Map Resolution (Next Launch)** |
 | **Performance & Driver** | **FPS Cap**, **Present Mode** (`FIFO` / `Mailbox`), **Performance Overlay**, **Game Speed** (`1.0×`–`2.0×`, auto-locked to `1.0×` in LAN multiplayer), **DPS Meter** (`Off` / `Combat Only` / `Always Visible` + `Reset DPS Peak`), **Hide Top-Corner Menu Pill**, **Force Software BC1-BC5 Decode (Mali Test)** & **Half-Res Software BC Textures (4x Less RAM)**, active Vulkan driver info (**System Default** vs custom **AdrenoTools / Turnip**), **Download Latest Turnip**, **Import `.zip` (Setup)**, **Apply & Restart Game**, **Refresh Driver List**, and **Safe Vulkan Mode (No Pipeline Cache)** |
-| **Controls & Camera** | **Camera & Dash Smoothing** (`Off`, `Standard`, `Extra Smooth`), **Virtual Mouse Mode (`R3`)** toggle, **Controller Rumble / Haptics** (`Off`, `Hits Only`, `Combat & Actions`, `Low`/`Medium`/`High` strength, `Test Rumble`), **Auto-Cast Skill Slot** (opt-in repeat-cast button & `3–30 s` interval for upkeep buffs, paused in menus/Virtual Mouse), and **Controller Shortcuts** reference |
+| **Controls & Camera** | **Camera & Dash Smoothing** (`Off`, `Standard`, `Extra Smooth`), **Virtual Mouse Mode (`R3`)** toggle & shortcut, **On-Screen Touch Controls** (`Off` / `Auto` / `Always On`, **Touch Long-Press = Right-Click**, Opacity & Size sliders, **Edit Touch Layout** drag-and-resize editor, **Reset Layout**), **Controller Rumble / Haptics** (`Off`, `Hits Only`, `Combat & Actions`, `Low`/`Medium`/`High` strength, `Test Rumble`), **Auto-Cast Skill Slot** (opt-in repeat-cast button & `3–30 s` interval for upkeep buffs, paused in menus/Virtual Mouse), and **Controller Shortcuts** reference |
 | **Audio** | **Sound Profile** presets (`Original`, `Handheld`, `Headphones`, `Night`), plus real-time sliders for **Dialogue Boost** (`1.0×` – `3.0×`), **Ambient Ducking Floor** (`15%` – `100%`), and **3D Distance Rolloff** (`0.5×` – `2.5×`) |
 | **System & DLC** | Live **GPU / Frame Rate / Draws-per-Frame / Texture Mode / Swapchain** telemetry, installed status for Base Game, Crucible, and expansions (`gdx1–gdx3`), plus shortcuts to **Launcher & Setup**, **Crash / Diagnostic Report**, and **Save `scaling.ini`** |
 
@@ -255,7 +255,17 @@ Open Grim Dawn includes a native POSIX Winsock (`ws2_32` / `wsock32` / `iphlpapi
 | **`L1 / R1`** *(drawer open)* | Switch between sections inside the `L3+R3` settings drawer |
 | **`R3`** *(click Right Stick)* | Toggle **Virtual Mouse Cursor** (`A` = Left Click, `B` = Right Click) |
 | **D-Pad / Face Buttons / Triggers** | Skills, Evade/Dash, Inventory, Skill Tree, NPC Dialogue · Full drawer navigation (`A` = Select, `B` / `Start` = Close) |
-| **Touchscreen** | Direct tap support on menus, HUD, `Menu [L3+R3]` pill, and tap outside drawer to close |
+| **Touchscreen** | Direct tap support on menus & HUD · **Long-press (~380 ms)** or top-left **`RMB`** pill sends **Right-Click** (assign skills to hotbar slots, equip/sell items) · 1-tap **`Hide Pad` / `Show Pad`** quick toggle · Drag-to-reposition & per-group resize (`65%–150%`) in **Controls → Edit Touch Layout** |
+
+### On-Screen Touch Controls & Layout Editor
+
+Phone and tablet players get full **Grim Dawn–themed on-screen touch controls** (obsidian slate plates, weathered brass bezels, dual analog sticks including **Right Stick camera rotation**, directional chevron D-pad, jewel-accented `A/B/X/Y`, and rounded shoulder/utility pills) positioned clear of the bottom skill bar, minimap, and quest tracker:
+
+![On-Screen Touch Controls In-Game](docs/screenshots/touch_controls_ingame.png)
+*Themed on-screen touch controls live in-game with top-left `Hide Pad` / `RMB` quick pills, `L-Stick` + `R-Stick` camera control, and 1-tap / long-press Right-Click opening Grim Dawn's hotbar skill-assignment menu.*
+
+![Drag-to-Reposition & Per-Group Resize Touch Layout Editor](docs/screenshots/touch_layout_editor.png)
+*Interactive **Touch Layout Editor** (`Controls & Camera → Edit Touch Layout`): tap any of the 10 control groups to select it, drag to reposition live over the game HUD, and resize individually (`65%–150%`) with automatic `scaling.ini` persistence.*
 
 ---
 

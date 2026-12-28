@@ -14,6 +14,7 @@ void ogd_imgui_shutdown(void);
 void ogd_imgui_toggle(void);
 void ogd_imgui_set_open(int open);
 int  ogd_imgui_is_open(void);
+int  ogd_imgui_is_touch_editing(void);
 void ogd_imgui_set_in_game(int in_game);
 void ogd_imgui_set_update_status(const char *label, const char *url);
 

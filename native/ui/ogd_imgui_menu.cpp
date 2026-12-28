@@ -29,6 +29,8 @@ int  ogd_get_buf_width(void) __attribute__((weak));
 int  ogd_get_buf_height(void) __attribute__((weak));
 void ogd_android_get_game_size(int *out_w, int *out_h) __attribute__((weak));
 int  ogd_touch_ctrl_render_state(OgdTouchRenderState *out) __attribute__((weak));
+void ogd_touch_toggle_user_hidden(void) __attribute__((weak));
+void ogd_touch_toggle_rmb_armed(void) __attribute__((weak));
 const char *ogd_vk_driver_label(void) __attribute__((weak));
 const char *ogd_vk_driver_reported(void) __attribute__((weak));
 void ogd_android_get_driver_list(char *out, size_t cap) __attribute__((weak));
@@ -120,11 +122,18 @@ struct MenuSettings {
     int touch_controls = 0;     /* 0=off, 1=auto, 2=always on */
     float touch_opacity = 0.55f;
     float touch_scale = 1.00f;
+    int touch_longpress_rmb = 1;/* 0=off, 1=long-press direct touch fires right-click */
+    int touch_layout_custom = 0;/* 0=default layout, 1=custom positions in scaling.ini */
+    OgdTouchCustomLayout touch_layout;
     int vmouse_trigger = 0;     /* 0=R3 tap, 1=Select+R3, 2=Off (Menu Only) */
     int game_speed = 0;         /* 0=100%, 1=125%, 2=150%, 3=200% */
     int show_dps = 0;           /* 0=off, 1=combat only, 2=always visible */
     int autocast_slot = 0;      /* 0=off, 1..10 gamepad button */
     int autocast_interval = 12; /* 3..30 seconds */
+
+    MenuSettings() {
+        ogd_touch_default_custom_layout(&touch_layout);
+    }
 };
 
 struct Telemetry {
@@ -144,6 +153,15 @@ bool g_just_opened = false;
 bool g_pill_tracking = false;
 bool g_in_game = false;
 bool g_update_pill_tracking = false;
+bool g_touch_pad_pill_tracking = false;
+bool g_touch_rmb_pill_tracking = false;
+bool g_touch_edit_mode = false;
+OgdTouchCustomLayout g_touch_edit_draft {};
+int g_touch_edit_drag_group = -1;
+int g_touch_edit_sel_group = OGD_TG_STICK;
+float g_touch_edit_drag_ox = 0.0f;
+float g_touch_edit_drag_oy = 0.0f;
+bool g_touch_edit_bar_tracking = false;
 char g_update_label[64] = "";
 char g_update_url[256] = "";
 float g_update_pill_w = 190.0f;
@@ -161,6 +179,18 @@ int g_event_count = 0;
 
 MenuSettings g_cfg;
 bool g_cfg_loaded = false;
+pthread_mutex_t g_touch_cfg_lock = PTHREAD_MUTEX_INITIALIZER;
+int g_touch_lp_rmb_snap = 1;
+OgdTouchCustomLayout g_touch_layout_snap {};
+bool g_touch_snap_init = false;
+
+void publish_touch_cfg_snapshot() {
+    pthread_mutex_lock(&g_touch_cfg_lock);
+    g_touch_lp_rmb_snap = g_cfg.touch_longpress_rmb ? 1 : 0;
+    g_touch_layout_snap = g_cfg.touch_layout;
+    g_touch_snap_init = true;
+    pthread_mutex_unlock(&g_touch_cfg_lock);
+}
 int g_boot_render_res = -1;
 Telemetry g_stats;
 ImFont *g_fonts[5] = {};
@@ -416,6 +446,22 @@ void load_settings_from_ini() {
                 cfg.touch_scale = strtof(v, nullptr);
                 if (cfg.touch_scale < 0.75f) cfg.touch_scale = 0.75f;
                 if (cfg.touch_scale > 1.40f) cfg.touch_scale = 1.40f;
+            } else if (!strcasecmp(k, "touch_longpress_rmb")) {
+                cfg.touch_longpress_rmb = (!strcasecmp(v, "0") || !strcasecmp(v, "false") || !strcasecmp(v, "off")) ? 0 : 1;
+            } else if (!strncasecmp(k, "touch_pos_", 10)) {
+                for (int gi = 0; gi < OGD_TG_COUNT; ++gi) {
+                    if (!strcasecmp(k, ogd_touch_group_ini_key(gi))) {
+                        float px = 0.0f, py = 0.0f, ps = 1.0f;
+                        int n = sscanf(v, "%f , %f , %f", &px, &py, &ps);
+                        if (n >= 2) {
+                            cfg.touch_layout.x[gi] = ogd_touch_clamp01(px);
+                            cfg.touch_layout.y[gi] = ogd_touch_clamp01(py);
+                            cfg.touch_layout.s[gi] = (n >= 3) ? ogd_touch_clamp_group_scale(ps) : 1.0f;
+                            cfg.touch_layout_custom = 1;
+                        }
+                        break;
+                    }
+                }
             } else if (!strcasecmp(k, "vmouse_trigger")) {
                 cfg.vmouse_trigger = atoi(v);
                 if (cfg.vmouse_trigger < 0) cfg.vmouse_trigger = 0;
@@ -451,6 +497,7 @@ void load_settings_from_ini() {
     g_cfg = cfg;
     if (g_boot_render_res < 0) g_boot_render_res = cfg.render_res;
     g_cfg_loaded = true;
+    publish_touch_cfg_snapshot();
 }
 
 void save_settings_to_ini() {
@@ -498,6 +545,16 @@ void save_settings_to_ini() {
         fprintf(f, "touch_controls = %d\n", g_cfg.touch_controls);
         fprintf(f, "touch_opacity = %.2f\n", g_cfg.touch_opacity);
         fprintf(f, "touch_scale = %.2f\n", g_cfg.touch_scale);
+        fprintf(f, "touch_longpress_rmb = %d\n", g_cfg.touch_longpress_rmb ? 1 : 0);
+        if (g_cfg.touch_layout_custom) {
+            for (int gi = 0; gi < OGD_TG_COUNT; ++gi) {
+                fprintf(f, "%s = %.4f,%.4f,%.2f\n",
+                        ogd_touch_group_ini_key(gi),
+                        g_cfg.touch_layout.x[gi],
+                        g_cfg.touch_layout.y[gi],
+                        ogd_touch_clamp_group_scale(g_cfg.touch_layout.s[gi]));
+            }
+        }
         fprintf(f, "vmouse_trigger = %d\n", g_cfg.vmouse_trigger);
         static const int kSpeedPctsSave[] = {100, 125, 150, 200};
         fprintf(f, "game_speed = %d\n", kSpeedPctsSave[g_cfg.game_speed & 3]);
@@ -508,6 +565,7 @@ void save_settings_to_ini() {
         if (f) rename(tmp, path);
     }
     if (ogd_scaling_mark_dirty) ogd_scaling_mark_dirty();
+    publish_touch_cfg_snapshot();
     g_saved_flash_until = now_seconds() + 2.0;
 }
 
@@ -759,19 +817,40 @@ void draw_gold_cursor(float vx, float vy) {
     fg->AddConvexPolyFilled(fill, 4, IM_COL32(246, 212, 120, 255));
 }
 
-void draw_touch_controls() {
-    if (!ogd_touch_ctrl_render_state) return;
-    OgdTouchRenderState st {};
-    if (!ogd_touch_ctrl_render_state(&st) || !st.active) return;
+static void compute_touch_quick_pills_rect(float *out_y,
+                                           float *out_pad_x, float *out_pad_w,
+                                           float *out_rmb_x, float *out_rmb_w) {
+    /* Place below the top-left Menu pill so top-right minimap and quest tracker stay clear. */
+    float y = g_cfg.hide_corner_pills ? kPillY : (kPillY + kPillH + 8.0f);
+    const float pad_w = 126.0f;
+    const float rmb_w = 82.0f;
+    const float gap = 8.0f;
+    float pad_x = kPillX;
+    float rmb_x = pad_x + pad_w + gap;
+    if (out_y) *out_y = y;
+    if (out_pad_x) *out_pad_x = pad_x;
+    if (out_pad_w) *out_pad_w = pad_w;
+    if (out_rmb_x) *out_rmb_x = rmb_x;
+    if (out_rmb_w) *out_rmb_w = rmb_w;
+}
 
-    float alpha = st.opacity;
-    if (alpha < 0.20f) alpha = 0.20f;
-    if (alpha > 0.95f) alpha = 0.95f;
+static void compute_touch_edit_bar_rect(float *out_x, float *out_y, float *out_w, float *out_h) {
+    /* Center-middle two-row bar so top INV/MENU and bottom HUD controls are never obscured. */
+    float w = fminf(840.0f, (float)g_fb_w - 40.0f);
+    float h = 124.0f;
+    float x = ((float)g_fb_w - w) * 0.5f;
+    float y = (float)g_fb_h * 0.26f;
+    if (out_x) *out_x = x;
+    if (out_y) *out_y = y;
+    if (out_w) *out_w = w;
+    if (out_h) *out_h = h;
+}
 
-    OgdTouchLayout lay {};
-    ogd_touch_compute_layout((float)g_fb_w, (float)g_fb_h, st.scale, &lay);
+static void draw_touch_controls_themed(const OgdTouchLayout &lay, float alpha,
+                                       bool stick_active, float stick_nx, float stick_ny,
+                                       bool rstick_active, float rstick_nx, float rstick_ny,
+                                       uint32_t pressed_mask, bool edit_mode, int drag_group) {
     ImDrawList *fg = ImGui::GetForegroundDrawList();
-
     auto rgba = [](int r, int g, int b, float a) -> ImU32 {
         int ia = (int)(a * 255.0f);
         if (ia < 0) ia = 0;
@@ -779,36 +858,352 @@ void draw_touch_controls() {
         return IM_COL32(r, g, b, ia);
     };
 
-    ImU32 fill_idle   = rgba(18, 15, 12, alpha * 0.58f);
-    ImU32 fill_active = rgba(196, 146, 56, alpha * 0.85f);
-    ImU32 ring_idle   = rgba(182, 146, 86, alpha * 0.82f);
-    ImU32 ring_active = rgba(246, 212, 120, alpha);
-    ImU32 text_idle   = rgba(236, 224, 198, alpha * 0.95f);
-    ImU32 text_active = rgba(24, 16, 8, alpha);
+    /* Grim Dawn UI palette: dark slate-teal obsidian, weathered brass, burnished gold, parchment ivory */
+    ImU32 col_shadow     = rgba(5, 7, 8, alpha * 0.55f);
+    ImU32 col_plate      = rgba(14, 19, 21, alpha * 0.74f);
+    ImU32 col_plate_in   = rgba(22, 30, 33, alpha * 0.82f);
+    ImU32 col_brass      = rgba(171, 148, 102, alpha * 0.88f);
+    ImU32 col_brass_soft = rgba(214, 184, 120, alpha * 0.34f);
+    ImU32 col_gold_glow  = rgba(242, 204, 117, alpha * 0.28f);
+    ImU32 col_act_fill   = rgba(102, 71, 28, alpha * 0.90f);
+    ImU32 col_act_rim    = rgba(248, 214, 128, alpha);
+    ImU32 col_txt_idle   = rgba(242, 232, 212, alpha * 0.96f);
+    ImU32 col_txt_act    = rgba(255, 246, 216, alpha);
 
-    /* Left virtual stick */
-    bool stick_active = (fabsf(st.stick_nx) > 0.04f || fabsf(st.stick_ny) > 0.04f);
-    ImVec2 sc(lay.stick_x, lay.stick_y);
-    fg->AddCircleFilled(sc, lay.stick_r, fill_idle, 36);
-    fg->AddCircle(sc, lay.stick_r, stick_active ? ring_active : ring_idle, 36, 2.2f);
-    float max_off = lay.stick_r * 0.58f;
-    ImVec2 kc(lay.stick_x + st.stick_nx * max_off, lay.stick_y + st.stick_ny * max_off);
-    fg->AddCircleFilled(kc, lay.knob_r, stick_active ? fill_active : rgba(110, 92, 64, alpha * 0.72f), 28);
-    fg->AddCircle(kc, lay.knob_r, stick_active ? ring_active : ring_idle, 28, 2.0f);
+    auto draw_stick = [&](float cx, float cy, float sr, float kr, bool active, float nx, float ny, const char *pip_lbl) {
+        ImVec2 sc(cx, cy);
+        fg->AddCircleFilled(ImVec2(sc.x, sc.y + 2.0f), sr + 3.0f, col_shadow, 40);
+        fg->AddCircleFilled(sc, sr, col_plate, 40);
+        fg->AddCircleFilled(sc, sr * 0.86f, col_plate_in, 36);
+        fg->AddCircle(sc, sr, active ? col_act_rim : col_brass, 40, 2.2f);
+        fg->AddCircle(sc, sr - 3.5f, active ? col_gold_glow : col_brass_soft, 36, 1.0f);
+
+        float t_in = sr * 0.76f;
+        float t_out = sr * 0.90f;
+        ImU32 tick_col = active ? col_act_rim : rgba(171, 148, 102, alpha * 0.62f);
+        fg->AddLine(ImVec2(sc.x, sc.y - t_out), ImVec2(sc.x, sc.y - t_in), tick_col, 1.8f);
+        fg->AddLine(ImVec2(sc.x, sc.y + t_in),  ImVec2(sc.x, sc.y + t_out), tick_col, 1.8f);
+        fg->AddLine(ImVec2(sc.x - t_out, sc.y), ImVec2(sc.x - t_in, sc.y), tick_col, 1.8f);
+        fg->AddLine(ImVec2(sc.x + t_in, sc.y),  ImVec2(sc.x + t_out, sc.y), tick_col, 1.8f);
+
+        float max_off = sr * 0.56f;
+        ImVec2 kc(cx + nx * max_off, cy + ny * max_off);
+        if (active) {
+            fg->AddCircleFilled(kc, kr + 5.0f, col_gold_glow, 32);
+        }
+        fg->AddCircleFilled(ImVec2(kc.x, kc.y + 2.0f), kr + 1.5f, col_shadow, 32);
+        fg->AddCircleFilled(kc, kr, active ? col_act_fill : rgba(32, 42, 45, alpha * 0.92f), 32);
+        fg->AddCircle(kc, kr, active ? col_act_rim : col_brass, 32, 2.2f);
+        fg->AddCircle(kc, kr * 0.58f, active ? col_act_rim : col_brass_soft, 24, 1.1f);
+        if (pip_lbl && pip_lbl[0]) {
+            ImVec2 ts = ImGui::CalcTextSize(pip_lbl);
+            fg->AddText(ImVec2(kc.x - ts.x * 0.5f, kc.y - ts.y * 0.5f),
+                        active ? col_txt_act : col_txt_idle, pip_lbl);
+        } else {
+            fg->AddCircleFilled(kc, kr * 0.16f, active ? col_txt_act : col_brass, 16);
+        }
+    };
+
+    /* Left & Right virtual analog sticks */
+    draw_stick(lay.stick_x, lay.stick_y, lay.stick_r, lay.knob_r, stick_active, stick_nx, stick_ny, nullptr);
+    draw_stick(lay.rstick_x, lay.rstick_y, lay.rstick_r, lay.rknob_r, rstick_active, rstick_nx, rstick_ny, "R");
+
+    /* Subtle dark hub connecting the D-Pad arms */
+    float dcx = lay.group_x[OGD_TG_DPAD];
+    float dcy = lay.group_y[OGD_TG_DPAD];
+    float dhr = lay.btns[OGD_TB_DUP].r * 0.92f;
+    fg->AddCircleFilled(ImVec2(dcx, dcy), dhr, rgba(11, 15, 17, alpha * 0.58f), 20);
+    fg->AddCircle(ImVec2(dcx, dcy), dhr * 0.52f, rgba(171, 148, 102, alpha * 0.30f), 16, 1.0f);
 
     /* Buttons */
     for (int i = 0; i < OGD_TB_COUNT; ++i) {
         const OgdTouchBtnSpec &b = lay.btns[i];
-        bool pressed = (st.pressed_mask & (1u << i)) != 0u;
+        bool pressed = !edit_mode && ((pressed_mask & (1u << i)) != 0u);
         ImVec2 bc(b.x, b.y);
-        fg->AddCircleFilled(bc, b.r, pressed ? fill_active : fill_idle, 28);
-        fg->AddCircle(bc, b.r, pressed ? ring_active : ring_idle, 28, 2.0f);
-        if (b.label && b.label[0]) {
-            ImVec2 ts = ImGui::CalcTextSize(b.label);
-            fg->AddText(ImVec2(b.x - ts.x * 0.5f, b.y - ts.y * 0.5f),
-                        pressed ? text_active : text_idle, b.label);
+
+        if (b.shape == OGD_TSHAPE_PILL) {
+            ImVec2 p0(b.x - b.rx, b.y - b.ry);
+            ImVec2 p1(b.x + b.rx, b.y + b.ry);
+            float rnd = b.ry * 0.85f;
+            if (pressed) {
+                fg->AddRectFilled(ImVec2(p0.x - 4.0f, p0.y - 4.0f), ImVec2(p1.x + 4.0f, p1.y + 4.0f),
+                                  col_gold_glow, rnd + 4.0f);
+            }
+            fg->AddRectFilled(ImVec2(p0.x, p0.y + 2.0f), ImVec2(p1.x, p1.y + 2.5f), col_shadow, rnd);
+            fg->AddRectFilled(p0, p1, pressed ? col_act_fill : col_plate, rnd);
+            fg->AddRect(ImVec2(p0.x + 2.0f, p0.y + 2.0f), ImVec2(p1.x - 2.0f, p1.y - 2.0f),
+                        pressed ? col_gold_glow : col_brass_soft, rnd > 2.0f ? rnd - 2.0f : rnd, 0, 1.0f);
+            fg->AddRect(p0, p1, pressed ? col_act_rim : col_brass, rnd, 0, 1.8f);
+            if (b.label && b.label[0]) {
+                ImVec2 ts = ImGui::CalcTextSize(b.label);
+                fg->AddText(ImVec2(b.x - ts.x * 0.5f, b.y - ts.y * 0.5f),
+                            pressed ? col_txt_act : col_txt_idle, b.label);
+            }
+        } else if (b.shape == OGD_TSHAPE_DPAD) {
+            float half = b.r * 0.96f;
+            float rnd = b.r * 0.34f;
+            ImVec2 p0(b.x - half, b.y - half);
+            ImVec2 p1(b.x + half, b.y + half);
+            if (pressed) {
+                fg->AddRectFilled(ImVec2(p0.x - 3.0f, p0.y - 3.0f), ImVec2(p1.x + 3.0f, p1.y + 3.0f),
+                                  col_gold_glow, rnd + 3.0f);
+            }
+            fg->AddRectFilled(ImVec2(p0.x, p0.y + 2.0f), ImVec2(p1.x, p1.y + 2.0f), col_shadow, rnd);
+            fg->AddRectFilled(p0, p1, pressed ? col_act_fill : col_plate, rnd);
+            fg->AddRect(p0, p1, pressed ? col_act_rim : col_brass, rnd, 0, 1.7f);
+
+            /* Crisp directional chevron triangle */
+            float sz = b.r * 0.40f;
+            ImVec2 t0, t1, t2;
+            if (i == OGD_TB_DUP) {
+                t0 = ImVec2(b.x, b.y - sz);
+                t1 = ImVec2(b.x - sz, b.y + sz * 0.72f);
+                t2 = ImVec2(b.x + sz, b.y + sz * 0.72f);
+            } else if (i == OGD_TB_DDOWN) {
+                t0 = ImVec2(b.x, b.y + sz);
+                t1 = ImVec2(b.x + sz, b.y - sz * 0.72f);
+                t2 = ImVec2(b.x - sz, b.y - sz * 0.72f);
+            } else if (i == OGD_TB_DLEFT) {
+                t0 = ImVec2(b.x - sz, b.y);
+                t1 = ImVec2(b.x + sz * 0.72f, b.y - sz);
+                t2 = ImVec2(b.x + sz * 0.72f, b.y + sz);
+            } else {
+                t0 = ImVec2(b.x + sz, b.y);
+                t1 = ImVec2(b.x - sz * 0.72f, b.y + sz);
+                t2 = ImVec2(b.x - sz * 0.72f, b.y - sz);
+            }
+            fg->AddTriangleFilled(t0, t1, t2, pressed ? col_txt_act : col_txt_idle);
+        } else {
+            /* Face medallions (A/B/X/Y): dark obsidian disc + weathered brass outer rim + subtle jewel accent ring */
+            ImU32 accent = col_brass_soft;
+            if (i == OGD_TB_A) accent = rgba(94, 168, 110, alpha * 0.65f);
+            else if (i == OGD_TB_B) accent = rgba(196, 88, 76, alpha * 0.65f);
+            else if (i == OGD_TB_X) accent = rgba(96, 152, 206, alpha * 0.65f);
+            else if (i == OGD_TB_Y) accent = rgba(232, 188, 88, alpha * 0.72f);
+
+            if (pressed) {
+                fg->AddCircleFilled(bc, b.r + 5.0f, col_gold_glow, 32);
+            }
+            fg->AddCircleFilled(ImVec2(bc.x, bc.y + 2.0f), b.r + 1.5f, col_shadow, 32);
+            fg->AddCircleFilled(bc, b.r, pressed ? col_act_fill : col_plate, 32);
+            fg->AddCircleFilled(bc, b.r * 0.84f, pressed ? rgba(132, 92, 36, alpha * 0.88f) : col_plate_in, 28);
+            fg->AddCircle(bc, b.r * 0.84f, pressed ? col_act_rim : accent, 28, 1.8f);
+            fg->AddCircle(bc, b.r, pressed ? col_act_rim : col_brass, 32, 2.0f);
+            if (b.label && b.label[0]) {
+                ImVec2 ts = ImGui::CalcTextSize(b.label);
+                fg->AddText(ImVec2(b.x - ts.x * 0.5f, b.y - ts.y * 0.5f),
+                            pressed ? col_txt_act : col_txt_idle, b.label);
+            }
         }
     }
+
+    if (edit_mode) {
+        for (int gi = 0; gi < OGD_TG_COUNT; ++gi) {
+            bool is_drag = (gi == drag_group);
+            ImVec2 gc(lay.group_x[gi], lay.group_y[gi]);
+            float gr = lay.group_r[gi] + 10.0f;
+            ImU32 ring = is_drag ? IM_COL32(250, 218, 134, 245) : IM_COL32(214, 178, 108, 150);
+            fg->AddCircle(gc, gr, ring, 36, is_drag ? 3.0f : 1.6f);
+            const char *name = ogd_touch_group_name(gi);
+            if (name && name[0]) {
+                ImVec2 ts = ImGui::CalcTextSize(name);
+                float lx = gc.x - ts.x * 0.5f;
+                float ly = gc.y - gr - ts.y - 6.0f;
+                if (ly < 82.0f) ly = gc.y + gr + 4.0f;
+                fg->AddRectFilled(ImVec2(lx - 7.0f, ly - 3.0f),
+                                  ImVec2(lx + ts.x + 7.0f, ly + ts.y + 3.0f),
+                                  is_drag ? IM_COL32(96, 68, 26, 235) : IM_COL32(14, 19, 21, 220), 6.0f);
+                fg->AddRect(ImVec2(lx - 7.0f, ly - 3.0f),
+                            ImVec2(lx + ts.x + 7.0f, ly + ts.y + 3.0f),
+                            ring, 6.0f, 0, 1.2f);
+                fg->AddText(ImVec2(lx, ly), IM_COL32(248, 236, 206, 255), name);
+            }
+        }
+    }
+}
+
+void draw_touch_quick_pills() {
+    if (!ogd_touch_ctrl_render_state) return;
+    OgdTouchRenderState st {};
+    ogd_touch_ctrl_render_state(&st);
+    if (!st.enabled) return;
+
+    float y = 0.0f, pad_x = 0.0f, pad_w = 0.0f, rmb_x = 0.0f, rmb_w = 0.0f;
+    compute_touch_quick_pills_rect(&y, &pad_x, &pad_w, &rmb_x, &rmb_w);
+
+    ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                             ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
+                             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav;
+
+    /* Hide/Show Pad quick pill */
+    ImGui::SetNextWindowPos(ImVec2(pad_x, y), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(pad_w, kPillH), ImGuiCond_Always);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+    if (ImGui::Begin("##OgdTouchPadPill", nullptr, flags)) {
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 16.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.2f);
+        ImVec4 bg = st.user_hidden ? ImVec4(0.28f, 0.20f, 0.09f, 0.88f)
+                                   : ImVec4(0.055f, 0.075f, 0.082f, 0.72f);
+        ImVec4 bd = st.user_hidden ? ImVec4(0.95f, 0.80f, 0.46f, 0.90f)
+                                   : ImVec4(0.67f, 0.58f, 0.40f, 0.62f);
+        ImVec4 tx = st.user_hidden ? ImVec4(1.00f, 0.94f, 0.78f, 0.98f)
+                                   : ImVec4(0.95f, 0.88f, 0.68f, 0.92f);
+        ImGui::PushStyleColor(ImGuiCol_Button, bg);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.32f, 0.23f, 0.11f, 0.92f));
+        ImGui::PushStyleColor(ImGuiCol_Border, bd);
+        ImGui::PushStyleColor(ImGuiCol_Text, tx);
+        ImGui::Button(st.user_hidden ? "Show Pad" : "Hide Pad", ImVec2(pad_w, kPillH));
+        ImGui::PopStyleColor(4);
+        ImGui::PopStyleVar(2);
+    }
+    ImGui::End();
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(2);
+
+    /* One-shot RMB right-click pill */
+    ImGui::SetNextWindowPos(ImVec2(rmb_x, y), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(rmb_w, kPillH), ImGuiCond_Always);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+    if (ImGui::Begin("##OgdTouchRmbPill", nullptr, flags)) {
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 16.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, st.rmb_armed ? 1.8f : 1.2f);
+        ImVec4 bg = st.rmb_armed ? ImVec4(0.46f, 0.32f, 0.11f, 0.94f)
+                                 : ImVec4(0.055f, 0.075f, 0.082f, 0.72f);
+        ImVec4 bd = st.rmb_armed ? ImVec4(1.00f, 0.88f, 0.56f, 1.00f)
+                                 : ImVec4(0.67f, 0.58f, 0.40f, 0.62f);
+        ImVec4 tx = st.rmb_armed ? ImVec4(1.00f, 0.96f, 0.84f, 1.00f)
+                                 : ImVec4(0.95f, 0.88f, 0.68f, 0.92f);
+        ImGui::PushStyleColor(ImGuiCol_Button, bg);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.46f, 0.32f, 0.11f, 0.94f));
+        ImGui::PushStyleColor(ImGuiCol_Border, bd);
+        ImGui::PushStyleColor(ImGuiCol_Text, tx);
+        ImGui::Button(st.rmb_armed ? "RMB *" : "RMB", ImVec2(rmb_w, kPillH));
+        ImGui::PopStyleColor(4);
+        ImGui::PopStyleVar(2);
+    }
+    ImGui::End();
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(2);
+}
+
+void draw_touch_controls() {
+    if (!ogd_touch_ctrl_render_state) return;
+    OgdTouchRenderState st {};
+    ogd_touch_ctrl_render_state(&st);
+
+    if (st.active) {
+        float alpha = st.opacity;
+        if (alpha < 0.20f) alpha = 0.20f;
+        if (alpha > 0.95f) alpha = 0.95f;
+
+        OgdTouchLayout lay {};
+        ogd_touch_compute_layout((float)g_fb_w, (float)g_fb_h, st.scale, &g_cfg.touch_layout, &lay);
+        bool stick_active = (fabsf(st.stick_nx) > 0.04f || fabsf(st.stick_ny) > 0.04f);
+        bool rstick_active = (fabsf(st.rstick_nx) > 0.04f || fabsf(st.rstick_ny) > 0.04f);
+        draw_touch_controls_themed(lay, alpha, stick_active, st.stick_nx, st.stick_ny,
+                                   rstick_active, st.rstick_nx, st.rstick_ny,
+                                   st.pressed_mask, false, -1);
+    }
+
+    /* Animated gilded radial ring when long-press right-click is charging */
+    if (st.lp_active && st.lp_progress > 0.0f) {
+        float p = st.lp_progress;
+        if (p > 1.0f) p = 1.0f;
+        ImVec2 c(st.lp_nx * (float)g_fb_w, st.lp_ny * (float)g_fb_h);
+        float r = 38.0f + 8.0f * (1.0f - p);
+        ImDrawList *fg = ImGui::GetForegroundDrawList();
+        fg->AddCircle(c, r, IM_COL32(14, 19, 21, 180), 32, 6.0f);
+        fg->PathClear();
+        const float start_a = -1.5707963f;
+        fg->PathArcTo(c, r, start_a, start_a + p * 6.2831853f, 32);
+        fg->PathStroke(IM_COL32(248, 214, 128, 245), 0, 4.0f);
+        ImVec2 ts = ImGui::CalcTextSize("RMB");
+        fg->AddText(ImVec2(c.x - ts.x * 0.5f, c.y - r - ts.y - 6.0f),
+                    IM_COL32(252, 234, 184, 240), "RMB");
+    }
+}
+
+void draw_touch_layout_editor() {
+    ImDrawList *bg = ImGui::GetBackgroundDrawList();
+    bg->AddRectFilled(ImVec2(0.0f, 0.0f), ImVec2((float)g_fb_w, (float)g_fb_h), IM_COL32(6, 9, 11, 78));
+
+    int hl_group = (g_touch_edit_drag_group >= 0) ? g_touch_edit_drag_group : g_touch_edit_sel_group;
+    OgdTouchLayout lay {};
+    ogd_touch_compute_layout((float)g_fb_w, (float)g_fb_h, g_cfg.touch_scale, &g_touch_edit_draft, &lay);
+    draw_touch_controls_themed(lay, 0.90f, false, 0.0f, 0.0f, false, 0.0f, 0.0f,
+                               0u, true, hl_group);
+
+    float bx = 0.0f, by = 0.0f, bw = 0.0f, bh = 0.0f;
+    compute_touch_edit_bar_rect(&bx, &by, &bw, &bh);
+    ImGui::SetNextWindowPos(ImVec2(bx, by), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(bw, bh), ImGuiCond_Always);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 14.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f, 10.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.5f);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.055f, 0.075f, 0.082f, 0.94f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.84f, 0.68f, 0.38f, 0.85f));
+    ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                             ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
+                             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav;
+    if (ImGui::Begin("##OgdTouchEditBar", nullptr, flags)) {
+        int sel = (g_touch_edit_sel_group >= 0 && g_touch_edit_sel_group < OGD_TG_COUNT)
+                      ? g_touch_edit_sel_group
+                      : OGD_TG_STICK;
+        float cur_s = ogd_touch_clamp_group_scale(g_touch_edit_draft.s[sel]);
+
+        /* Row 1: Selected group & per-group resize controls */
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(ImVec4(0.95f, 0.84f, 0.56f, 1.0f),
+                           "Selected: %s (%.0f%%)",
+                           ogd_touch_group_name(sel), cur_s * 100.0f);
+        ImGui::SameLine(bw - 322.0f);
+        if (ImGui::Button("Size -", ImVec2(98.0f, 40.0f))) {
+            g_touch_edit_draft.s[sel] = ogd_touch_clamp_group_scale(cur_s - 0.05f);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Size +", ImVec2(98.0f, 40.0f))) {
+            g_touch_edit_draft.s[sel] = ogd_touch_clamp_group_scale(cur_s + 0.05f);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("100%", ImVec2(90.0f, 40.0f))) {
+            g_touch_edit_draft.s[sel] = 1.0f;
+        }
+
+        /* Row 2: Drag hint + Save / Reset All / Cancel */
+        ImGui::Spacing();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(ImVec4(0.76f, 0.72f, 0.64f, 0.95f), "Tap to select, drag to move");
+        ImGui::SameLine(bw - 446.0f);
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.28f, 0.21f, 0.09f, 0.96f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.42f, 0.31f, 0.14f, 1.00f));
+        if (ImGui::Button("Save & Done", ImVec2(172.0f, 40.0f))) {
+            g_cfg.touch_layout = g_touch_edit_draft;
+            g_cfg.touch_layout_custom = 1;
+            save_settings_to_ini();
+            g_touch_edit_mode = false;
+            g_touch_edit_drag_group = -1;
+            g_touch_edit_bar_tracking = false;
+        }
+        ImGui::PopStyleColor(2);
+        ImGui::SameLine();
+        if (ImGui::Button("Reset All", ImVec2(132.0f, 40.0f))) {
+            ogd_touch_default_custom_layout(&g_touch_edit_draft);
+            g_touch_edit_drag_group = -1;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel", ImVec2(106.0f, 40.0f))) {
+            g_touch_edit_mode = false;
+            g_touch_edit_drag_group = -1;
+            g_touch_edit_bar_tracking = false;
+        }
+    }
+    ImGui::End();
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(3);
 }
 
 static void fmt_compact_dmg(float v, char *out, size_t cap) {
@@ -1313,11 +1708,30 @@ void draw_camera_input_tab() {
     bool touch_changed = false;
     ImGui::SetNextItemWidth(520.0f);
     if (ImGui::Combo("Touch Controls Mode", &g_cfg.touch_controls, kTouchModes, 3)) touch_changed = true;
+    bool lp_rmb = (g_cfg.touch_longpress_rmb != 0);
+    if (ImGui::Checkbox("Touch Long-Press = Right-Click (Assign Skills / Equip)", &lp_rmb)) {
+        g_cfg.touch_longpress_rmb = lp_rmb ? 1 : 0;
+        touch_changed = true;
+    }
     if (g_cfg.touch_controls != 0) {
         ImGui::SetNextItemWidth(420.0f);
         if (ImGui::SliderFloat("Touch Controls Opacity", &g_cfg.touch_opacity, 0.20f, 0.95f, "%.2f")) touch_changed = true;
         ImGui::SetNextItemWidth(420.0f);
         if (ImGui::SliderFloat("Touch Controls Size", &g_cfg.touch_scale, 0.75f, 1.40f, "%.2fx")) touch_changed = true;
+        if (ImGui::Button("Edit Touch Layout", ImVec2(284.0f, 46.0f))) {
+            g_touch_edit_draft = g_cfg.touch_layout;
+            g_touch_edit_drag_group = -1;
+            g_touch_edit_bar_tracking = false;
+            g_touch_edit_mode = true;
+            g_open = false;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Reset Layout", ImVec2(226.0f, 46.0f))) {
+            ogd_touch_default_custom_layout(&g_cfg.touch_layout);
+            g_cfg.touch_layout_custom = 0;
+            touch_changed = true;
+        }
+        ImGui::TextWrapped("Tip: Tap Hide Pad / RMB (top-left) or long-press any skill slot to assign skills. In Gamepad UI, open Skills and press Y to bind skills.");
     }
     if (touch_changed) save_settings_to_ini();
 
@@ -1958,9 +2372,14 @@ void ogd_imgui_shutdown(void) {
 
 void ogd_imgui_toggle(void) {
     pthread_mutex_lock(&g_lock);
+    g_touch_edit_mode = false;
+    g_touch_edit_drag_group = -1;
+    g_touch_edit_bar_tracking = false;
     g_open = !g_open;
     g_pill_tracking = false;
     g_update_pill_tracking = false;
+    g_touch_pad_pill_tracking = false;
+    g_touch_rmb_pill_tracking = false;
     g_prev_hat = 0;
     if (g_open) {
         g_just_opened = true;
@@ -1971,9 +2390,16 @@ void ogd_imgui_toggle(void) {
 
 void ogd_imgui_set_open(int open) {
     pthread_mutex_lock(&g_lock);
+    if (open) {
+        g_touch_edit_mode = false;
+        g_touch_edit_drag_group = -1;
+        g_touch_edit_bar_tracking = false;
+    }
     g_open = (open != 0);
     g_pill_tracking = false;
     g_update_pill_tracking = false;
+    g_touch_pad_pill_tracking = false;
+    g_touch_rmb_pill_tracking = false;
     g_prev_hat = 0;
     if (g_open) {
         g_just_opened = true;
@@ -2003,12 +2429,123 @@ int ogd_imgui_is_open(void) {
     return r;
 }
 
+int ogd_imgui_is_touch_editing(void) {
+    pthread_mutex_lock(&g_lock);
+    int r = g_touch_edit_mode ? 1 : 0;
+    pthread_mutex_unlock(&g_lock);
+    return r;
+}
+
 int ogd_imgui_on_touch(int action, int x, int y, int view_w, int view_h) {
     pthread_mutex_lock(&g_lock);
     float sx = (view_w > 0) ? ((float)x * (float)g_fb_w / (float)view_w) : (float)x;
     float sy = (view_h > 0) ? ((float)y * (float)g_fb_h / (float)view_h) : (float)y;
 
+    if (g_touch_edit_mode) {
+        float bx = 0.0f, by = 0.0f, bw = 0.0f, bh = 0.0f;
+        compute_touch_edit_bar_rect(&bx, &by, &bw, &bh);
+        bool in_bar = (sx >= bx - 8.0f && sx <= bx + bw + 8.0f &&
+                       sy >= by - 8.0f && sy <= by + bh + 8.0f);
+        if ((action == AMOTION_EVENT_ACTION_DOWN && in_bar) || g_touch_edit_bar_tracking) {
+            if (action == AMOTION_EVENT_ACTION_DOWN) g_touch_edit_bar_tracking = true;
+            else if (action == AMOTION_EVENT_ACTION_UP || action == AMOTION_EVENT_ACTION_CANCEL)
+                g_touch_edit_bar_tracking = false;
+            QueuedEvent ev {};
+            ev.x = sx;
+            ev.y = sy;
+            if (action == AMOTION_EVENT_ACTION_DOWN) ev.type = QueuedEvent::TOUCH_DOWN;
+            else if (action == AMOTION_EVENT_ACTION_MOVE) ev.type = QueuedEvent::TOUCH_MOVE;
+            else ev.type = QueuedEvent::TOUCH_UP;
+            push_event_locked(ev);
+            pthread_mutex_unlock(&g_lock);
+            return 1;
+        }
+        if (action == AMOTION_EVENT_ACTION_DOWN) {
+            OgdTouchLayout lay {};
+            ogd_touch_compute_layout((float)g_fb_w, (float)g_fb_h, g_cfg.touch_scale, &g_touch_edit_draft, &lay);
+            int best = -1;
+            float best_d2 = 1e18f;
+            for (int gi = 0; gi < OGD_TG_COUNT; ++gi) {
+                float dx = sx - lay.group_x[gi];
+                float dy = sy - lay.group_y[gi];
+                float hr = fmaxf(lay.group_r[gi] * 1.18f, 68.0f);
+                float d2 = dx * dx + dy * dy;
+                if (d2 <= hr * hr && d2 < best_d2) {
+                    best = gi;
+                    best_d2 = d2;
+                }
+            }
+            g_touch_edit_drag_group = best;
+            if (best >= 0) {
+                g_touch_edit_sel_group = best;
+                g_touch_edit_drag_ox = lay.group_x[best] - sx;
+                g_touch_edit_drag_oy = lay.group_y[best] - sy;
+            }
+        } else if (action == AMOTION_EVENT_ACTION_MOVE) {
+            int g = g_touch_edit_drag_group;
+            if (g >= 0 && g < OGD_TG_COUNT && g_fb_w > 0 && g_fb_h > 0) {
+                float nx = (sx + g_touch_edit_drag_ox) / (float)g_fb_w;
+                float ny = (sy + g_touch_edit_drag_oy) / (float)g_fb_h;
+                g_touch_edit_draft.x[g] = ogd_touch_clamp01(nx);
+                g_touch_edit_draft.y[g] = ogd_touch_clamp01(ny);
+            }
+        } else {
+            g_touch_edit_drag_group = -1;
+        }
+        pthread_mutex_unlock(&g_lock);
+        return 1;
+    }
+
     if (!g_open) {
+        /* 1-tap Hide/Show Pad & RMB quick pills (active whenever Touch Controls are enabled) */
+        OgdTouchRenderState tst {};
+        if (ogd_touch_ctrl_render_state) ogd_touch_ctrl_render_state(&tst);
+        if (tst.enabled) {
+            float ty = 0.0f, px = 0.0f, pw = 0.0f, rx = 0.0f, rw = 0.0f;
+            compute_touch_quick_pills_rect(&ty, &px, &pw, &rx, &rw);
+            bool in_pad = (sx >= px - 8.0f && sx <= px + pw + 8.0f &&
+                           sy >= ty - 8.0f && sy <= ty + kPillH + 8.0f);
+            bool in_rmb = (sx >= rx - 8.0f && sx <= rx + rw + 8.0f &&
+                           sy >= ty - 8.0f && sy <= ty + kPillH + 8.0f);
+            if (action == AMOTION_EVENT_ACTION_DOWN && in_pad) {
+                g_touch_pad_pill_tracking = true;
+                pthread_mutex_unlock(&g_lock);
+                return 1;
+            }
+            if (g_touch_pad_pill_tracking) {
+                bool fire = false;
+                if (action == AMOTION_EVENT_ACTION_UP) {
+                    g_touch_pad_pill_tracking = false;
+                    fire = in_pad;
+                } else if (action == AMOTION_EVENT_ACTION_CANCEL) {
+                    g_touch_pad_pill_tracking = false;
+                }
+                pthread_mutex_unlock(&g_lock);
+                if (fire && ogd_touch_toggle_user_hidden) ogd_touch_toggle_user_hidden();
+                return 1;
+            }
+            if (action == AMOTION_EVENT_ACTION_DOWN && in_rmb) {
+                g_touch_rmb_pill_tracking = true;
+                pthread_mutex_unlock(&g_lock);
+                return 1;
+            }
+            if (g_touch_rmb_pill_tracking) {
+                bool fire = false;
+                if (action == AMOTION_EVENT_ACTION_UP) {
+                    g_touch_rmb_pill_tracking = false;
+                    fire = in_rmb;
+                } else if (action == AMOTION_EVENT_ACTION_CANCEL) {
+                    g_touch_rmb_pill_tracking = false;
+                }
+                pthread_mutex_unlock(&g_lock);
+                if (fire && ogd_touch_toggle_rmb_armed) ogd_touch_toggle_rmb_armed();
+                return 1;
+            }
+        } else {
+            g_touch_pad_pill_tracking = false;
+            g_touch_rmb_pill_tracking = false;
+        }
+
         if (g_cfg.hide_corner_pills) {
             g_pill_tracking = false;
             g_update_pill_tracking = false;
@@ -2083,6 +2620,15 @@ int ogd_imgui_on_touch(int action, int x, int y, int view_w, int view_h) {
 
 int ogd_imgui_on_key(int keycode, int down) {
     pthread_mutex_lock(&g_lock);
+    if (g_touch_edit_mode) {
+        if (down && (keycode == AKEYCODE_BACK || keycode == AKEYCODE_BUTTON_B)) {
+            g_touch_edit_mode = false;
+            g_touch_edit_drag_group = -1;
+            g_touch_edit_bar_tracking = false;
+        }
+        pthread_mutex_unlock(&g_lock);
+        return 1;
+    }
     if (!g_open) {
         pthread_mutex_unlock(&g_lock);
         return 0;
@@ -2204,6 +2750,8 @@ int ogd_imgui_build_c_frame(OgdImFrame *out_frame) {
     if (active_font) ImGui::PushFont(active_font);
     if (g_open) {
         draw_menu_overlay();
+    } else if (g_touch_edit_mode) {
+        draw_touch_layout_editor();
     } else {
         if (!g_cfg.hide_corner_pills) {
             draw_pill();
@@ -2218,6 +2766,7 @@ int ogd_imgui_build_c_frame(OgdImFrame *out_frame) {
         if (!g_cfg.hide_corner_pills && !g_in_game && g_update_label[0] != '\0' && draw_update_pill()) {
             snprintf(url_to_open, sizeof(url_to_open), "%s", g_update_url);
         }
+        draw_touch_quick_pills();
         float vx = 0.0f, vy = 0.0f;
         bool vm_active = (ogd_vmouse_get && ogd_vmouse_get(&vx, &vy));
         if (vm_active) {
@@ -2329,6 +2878,19 @@ void ogd_touch_ctrl_cfg(int *out_mode, float *out_opacity, float *out_scale) {
     if (out_mode) *out_mode = g_cfg.touch_controls;
     if (out_opacity) *out_opacity = g_cfg.touch_opacity;
     if (out_scale) *out_scale = g_cfg.touch_scale;
+}
+
+void ogd_touch_ctrl_ext_cfg(int *out_lp_rmb, OgdTouchCustomLayout *out_layout) {
+    if (!g_cfg_loaded) load_settings_from_ini();
+    pthread_mutex_lock(&g_touch_cfg_lock);
+    if (!g_touch_snap_init) {
+        g_touch_lp_rmb_snap = g_cfg.touch_longpress_rmb ? 1 : 0;
+        g_touch_layout_snap = g_cfg.touch_layout;
+        g_touch_snap_init = true;
+    }
+    if (out_lp_rmb) *out_lp_rmb = g_touch_lp_rmb_snap;
+    if (out_layout) *out_layout = g_touch_layout_snap;
+    pthread_mutex_unlock(&g_touch_cfg_lock);
 }
 
 int ogd_vmouse_trigger_mode(void) {
