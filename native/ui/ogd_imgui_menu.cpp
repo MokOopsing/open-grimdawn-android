@@ -94,7 +94,7 @@ struct MenuSettings {
     int dynamic_res = 0;    /* 0/1 */
     int oled_mode = 1;      /* 0=off, 1=rich, 2=aces, 3=gothic, 4=torchlight, 5=vibrant, 6=grimdark */
     int colorblind_mode = 0;/* 0=off, 1=protanopia, 2=deuteranopia, 3=tritanopia */
-    int fps_cap = 0;        /* 0, 30, 40, 60, 90, 120 */
+    int fps_cap = 60;       /* 0, 30, 40, 60, 90, 120 */
     int camera_smooth = 1;  /* 0=off, 1=standard, 2=smooth */
     int present_mode = 0;   /* 0=fifo, 1=mailbox */
     int force_sw_bc = 0;    /* 0/1 */

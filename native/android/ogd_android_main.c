@@ -689,6 +689,14 @@ typedef struct APerformanceHintManager APerformanceHintManager;
 typedef struct APerformanceHintSession APerformanceHintSession;
 typedef struct AWorkDuration AWorkDuration;
 
+__attribute__((visibility("hidden"))) int ogd_fps_cap(void);
+
+static int64_t ogd_adpf_target_ns_for_cap(int cap)
+{
+    if (cap > 0) return INT64_C(1000000000) / (int64_t)cap;
+    return INT64_C(8333333);
+}
+
 static void ogd_adpf_report_frame(void)
 {
     static int inited;
@@ -697,6 +705,8 @@ static void ogd_adpf_report_frame(void)
     static int (*fn_report_elapsed)(APerformanceHintSession *, int64_t);
     static int (*fn_report_duration)(APerformanceHintSession *, AWorkDuration *);
     static int (*fn_set_threads)(APerformanceHintSession *, const int32_t *, size_t);
+    static int (*fn_update_target)(APerformanceHintSession *, int64_t);
+    static int64_t cur_target_ns;
     static AWorkDuration *duration_obj;
     static void (*fn_set_start)(AWorkDuration *, int64_t);
     static void (*fn_set_total)(AWorkDuration *, int64_t);
@@ -718,6 +728,8 @@ static void ogd_adpf_report_frame(void)
                 dlsym(lib, "APerformanceHint_reportActualWorkDuration2");
             fn_set_threads = (int (*)(APerformanceHintSession *, const int32_t *, size_t))
                 dlsym(lib, "APerformanceHint_setThreads");
+            fn_update_target = (int (*)(APerformanceHintSession *, int64_t))
+                dlsym(lib, "APerformanceHint_updateTargetWorkDuration");
             AWorkDuration *(*fn_create_dur)(void) =
                 (AWorkDuration *(*)(void))dlsym(lib, "AWorkDuration_create");
             fn_set_start = (void (*)(AWorkDuration *, int64_t))
@@ -733,15 +745,18 @@ static void ogd_adpf_report_frame(void)
                 int32_t rt_tid = atomic_load_explicit(&g_ogd_rt_tid, memory_order_acquire);
                 int32_t tids[2] = { main_tid, rt_tid };
                 size_t ntids = (rt_tid && rt_tid != main_tid) ? 2u : 1u;
-                const int64_t target_ns = INT64_C(8333333);
+                int cap = ogd_fps_cap();
+                int64_t target_ns = ogd_adpf_target_ns_for_cap(cap);
                 session = fn_create(mgr, tids, ntids, target_ns);
+                if (session) cur_target_ns = target_ns;
                 attached_rt = (session != NULL && ntids == 2u);
                 if (session && fn_report_duration && fn_create_dur &&
                     fn_set_start && fn_set_total && fn_set_cpu) {
                     duration_obj = fn_create_dur();
                 }
-                rt_log("OGD_PERF: ADPF session=%d dur2=%d tids=%zu main=%d rt=%d target_ns=%lld",
-                       session != NULL, duration_obj != NULL, ntids, (int)main_tid, (int)rt_tid, (long long)target_ns);
+                rt_log("OGD_PERF: ADPF session=%d dur2=%d tids=%zu main=%d rt=%d target_ns=%lld fps_cap=%d",
+                       session != NULL, duration_obj != NULL, ntids, (int)main_tid, (int)rt_tid,
+                       (long long)target_ns, cap);
                 ogd_apply_main_affinity();
             } else {
                 rt_log("OGD_PERF: ADPF unavailable");
@@ -756,6 +771,18 @@ static void ogd_adpf_report_frame(void)
                 attached_rt = 1;
                 rt_log("OGD_PERF: ADPF added render thread main=%d rt=%d", (int)main_tid, (int)rt_tid);
                 ogd_apply_main_affinity();
+            }
+        }
+    }
+
+    if (session && fn_update_target) {
+        int cap = ogd_fps_cap();
+        int64_t want_target_ns = ogd_adpf_target_ns_for_cap(cap);
+        if (want_target_ns != cur_target_ns && want_target_ns > 0) {
+            if (fn_update_target(session, want_target_ns) == 0) {
+                cur_target_ns = want_target_ns;
+                rt_log("OGD_PERF: ADPF updated target_ns=%lld (fps_cap=%d)",
+                       (long long)want_target_ns, cap);
             }
         }
     }
@@ -1292,7 +1319,7 @@ __attribute__((visibility("hidden"))) void ogd_scaling_init_defaults_for_gpu(con
             fprintf(f, "af_mode = 2\n");
             fprintf(f, "cas_sharpness = 0.35\n");
             fprintf(f, "shadow_2x = 1\n");
-            fprintf(f, "fps_cap = 0\n");
+            fprintf(f, "fps_cap = 60\n");
         } else {
             fprintf(f, "# OpenGrimDawn Android configuration (auto: balanced)\n");
             fprintf(f, "upscaler = none\n");
