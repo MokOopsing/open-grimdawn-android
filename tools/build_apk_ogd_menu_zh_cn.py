@@ -16,11 +16,16 @@ ANDROID_XML_NS = "http://schemas.android.com/apk/res/android"
 ET.register_namespace("android", ANDROID_XML_NS)
 
 
-def stage_manifest(suffix: str, destination: Path) -> Path:
+def stage_manifest(
+    suffix: str,
+    destination: Path,
+    version_code: int | None = None,
+    version_name: str | None = None,
+) -> Path:
     source = REPO / "android/AndroidManifest.xml"
-    if not suffix:
+    if not suffix and version_code is None and version_name is None:
         return source
-    if not re.fullmatch(r"(?:\.[A-Za-z_][A-Za-z0-9_]*)+", suffix):
+    if suffix and not re.fullmatch(r"(?:\.[A-Za-z_][A-Za-z0-9_]*)+", suffix):
         raise ValueError(f"Invalid application ID suffix: {suffix!r}")
 
     tree = ET.parse(source)
@@ -28,14 +33,23 @@ def stage_manifest(suffix: str, destination: Path) -> Path:
     original_id = root.get("package")
     if not original_id:
         raise ValueError(f"Manifest has no package name: {source}")
-    new_id = original_id + suffix
-    root.set("package", new_id)
+    if suffix:
+        new_id = original_id + suffix
+        root.set("package", new_id)
 
-    authority_key = f"{{{ANDROID_XML_NS}}}authorities"
-    for provider in root.findall("./application/provider"):
-        authorities = provider.get(authority_key)
-        if authorities and authorities.startswith(original_id + "."):
-            provider.set(authority_key, new_id + authorities[len(original_id):])
+        authority_key = f"{{{ANDROID_XML_NS}}}authorities"
+        for provider in root.findall("./application/provider"):
+            authorities = provider.get(authority_key)
+            if authorities and authorities.startswith(original_id + "."):
+                provider.set(authority_key, new_id + authorities[len(original_id):])
+    if version_code is not None:
+        if version_code <= 0:
+            raise ValueError("Version code must be a positive integer")
+        root.set(f"{{{ANDROID_XML_NS}}}versionCode", str(version_code))
+    if version_name is not None:
+        if not version_name.strip():
+            raise ValueError("Version name must not be empty")
+        root.set(f"{{{ANDROID_XML_NS}}}versionName", version_name)
 
     tree.write(destination, encoding="utf-8", xml_declaration=True)
     return destination
@@ -160,6 +174,8 @@ def build_apk(args) -> Path:
         manifest = stage_manifest(
             args.application_id_suffix,
             work / "AndroidManifest.xml",
+            args.version_code,
+            args.version_name,
         )
         assets_dir = REPO / "android/assets"
         if args.cjk_font is not None:
@@ -188,8 +204,20 @@ def build_apk(args) -> Path:
         elif args.cjk_font_license is not None:
             raise ValueError("--cjk-font-license requires --cjk-font")
 
+        resources_dir = REPO / "android/res"
+        if args.app_name is not None:
+            resources_dir = work / "resources"
+            shutil.copytree(REPO / "android/res", resources_dir)
+            strings_xml = resources_dir / "values/strings.xml"
+            strings_tree = ET.parse(strings_xml)
+            app_name = strings_tree.find("./string[@name='app_name']")
+            if app_name is None:
+                raise ValueError(f"No app_name string in {strings_xml}")
+            app_name.text = args.app_name
+            strings_tree.write(strings_xml, encoding="utf-8", xml_declaration=True)
+
         resources = work / "resources.zip"
-        run(aapt2, "compile", "--dir", REPO / "android/res", "-o", resources)
+        run(aapt2, "compile", "--dir", resources_dir, "-o", resources)
 
         base = work / "base.apk"
         link_cmd = [
@@ -285,6 +313,12 @@ def main() -> None:
         "--application-id-suffix",
         default="",
         help="append a dotted suffix to the manifest application ID and provider authorities",
+    )
+    ap.add_argument("--version-code", type=int, help="override Android versionCode")
+    ap.add_argument("--version-name", help="override Android versionName")
+    ap.add_argument(
+        "--app-name",
+        help="override the launcher app name without editing source resources",
     )
     ap.add_argument("--output", type=Path, help="Output APK path")
     ap.add_argument("--debug-sign", action="store_true", help="Sign with local gitignored debug.keystore")
